@@ -35,9 +35,12 @@ _ENV_TO_CLEAR = (
 )
 
 
-def _load_server(monkeypatch, tmp_path, *, tasks: str):
+def _load_server(monkeypatch, tmp_path, *, tasks: str, hf_key: bool = True):
     monkeypatch.setenv("SANZARU_MEDIA_PATH", str(tmp_path))
-    monkeypatch.setenv("HF_KEY", "kid:secret")
+    if hf_key:
+        monkeypatch.setenv("HF_KEY", "kid:secret")
+    else:
+        monkeypatch.delenv("HF_KEY", raising=False)
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
     monkeypatch.setenv("SANZARU_TASKS", tasks)
     for name in _ENV_TO_CLEAR:
@@ -296,7 +299,7 @@ class TestProviderBacked:
             "sanzaru.tools.image.get_image_status",
             return_value={"id": "resp_abc", "status": "completed", "created_at": 1.0},
         )
-        mocker.patch(
+        download = mocker.patch(
             "sanzaru.tools.image.download_image",
             return_value={"filename": "resp_abc.png", "size": (1024, 1024), "format": "png"},
         )
@@ -305,6 +308,87 @@ class TestProviderBacked:
             done = _get(client, created["taskId"])["result"]
         assert created["resultType"] == "task"
         assert _payload(done["result"])["file"] == "resp_abc.png"
+        # Named by the job, not a timestamp: a repeated download overwrites instead of piling up copies.
+        download.assert_called_once_with("resp_abc", filename="resp_abc.png")
+
+    def test_a_finished_image_job_with_no_image_ends_instead_of_retrying(self, server, mocker):
+        mocker.patch("sanzaru.tools.image.create_image", return_value={"id": "resp_abc", "status": "queued"})
+        mocker.patch("sanzaru.tools.image.get_image_status", return_value={"id": "resp_abc", "status": "completed"})
+        download = mocker.patch(
+            "sanzaru.tools.image.download_image",
+            side_effect=ValueError("No image generation found in response resp_abc"),
+        )
+        with TestClient(server.build_http_app()) as client:
+            task_id = _call(client, "create_image", {"prompt": "x"})["result"]["taskId"]
+            done = _get(client, task_id)["result"]
+            again = _get(client, task_id)["result"]
+        assert done["status"] == "completed"
+        assert done["result"]["isError"] is True
+        assert "No image generation found" in done["result"]["content"][0]["text"]
+        assert again == done
+        download.assert_called_once()
+
+    def test_a_job_the_provider_no_longer_knows_ends_the_task(self, server, mocker):
+        from sanzaru.higgsfield.errors import error_from_response
+
+        mocker.patch("sanzaru.tools.video.create_video", return_value=_QUEUED)
+        mocker.patch("sanzaru.tools.video.get_video_status", side_effect=error_from_response(404, "not found"))
+        with TestClient(server.build_http_app()) as client:
+            task_id = _call(client, "create_video", {"prompt": "x"})["result"]["taskId"]
+            done = _get(client, task_id)["result"]
+        assert done["status"] == "completed"
+        assert done["result"]["isError"] is True
+
+    @pytest.mark.parametrize("kind", ["higgsfield_200", "json"])
+    def test_a_garbled_status_reply_is_retried_not_final(self, server, mocker, kind):
+        import json as _json
+
+        from sanzaru.higgsfield.errors import HiggsfieldAPIError
+
+        exc = (
+            HiggsfieldAPIError("unexpected status response", status_code=200, detail="<html>", kind="other")
+            if kind == "higgsfield_200"
+            else _json.JSONDecodeError("Expecting value", "<html>", 0)
+        )
+        mocker.patch("sanzaru.tools.video.create_video", return_value=_QUEUED)
+        mocker.patch("sanzaru.tools.video.get_video_status", side_effect=exc)
+        with TestClient(server.build_http_app()) as client:
+            task_id = _call(client, "create_video", {"prompt": "x"})["result"]["taskId"]
+            reply = _get(client, task_id)["result"]
+        # One bad gateway page must not end a paid render.
+        assert reply["status"] == "working"
+
+    def test_transient_failures_end_the_task_after_the_retry_window(self, server, monkeypatch, mocker):
+        monkeypatch.setattr("sanzaru.mcp_tasks.extension.PROVIDER_RETRY_SECONDS", 0.2)
+        mocker.patch("sanzaru.tools.video.create_video", return_value=_QUEUED)
+        status = mocker.patch("sanzaru.tools.video.get_video_status", side_effect=RuntimeError("503 upstream"))
+        with TestClient(server.build_http_app()) as client:
+            task_id = _call(client, "create_video", {"prompt": "x"})["result"]["taskId"]
+            first = _get(client, task_id)["result"]
+            time.sleep(0.3)
+            done = _get(client, task_id)["result"]
+        assert first["status"] == "working"
+        assert done["status"] == "completed"
+        text = done["result"]["content"][0]["text"]
+        assert done["result"]["isError"] is True
+        assert f"wait_for(['{JOB}'], download=true)" in text  # the job is not lost, only the task
+        assert status.call_count == 2
+
+    def test_a_recovered_status_read_resets_the_retry_window(self, server, monkeypatch, mocker):
+        monkeypatch.setattr("sanzaru.mcp_tasks.extension.PROVIDER_RETRY_SECONDS", 0.2)
+        mocker.patch("sanzaru.tools.video.create_video", return_value=_QUEUED)
+        queued = {"id": JOB, "status": "queued", "done": False, "error": None, "video_url": None}
+        status = mocker.patch("sanzaru.tools.video.get_video_status", side_effect=RuntimeError("503"))
+        with TestClient(server.build_http_app()) as client:
+            task_id = _call(client, "create_video", {"prompt": "x"})["result"]["taskId"]
+            _get(client, task_id)
+            status.side_effect, status.return_value = None, queued
+            _get(client, task_id)
+            time.sleep(0.3)
+            status.side_effect = RuntimeError("503 again")
+            reply = _get(client, task_id)["result"]
+        # The window counts failures in a row: an earlier, recovered outage does not end the task.
+        assert reply["status"] == "working"
 
 
 # ---------------------------------------------------------------------------
@@ -515,6 +599,20 @@ class TestBackgroundLifecycle:
         release.set()
         assert done["status"] == "cancelled"
 
+    def test_a_heartbeat_error_neither_fails_the_task_nor_the_server(self, server, monkeypatch, mocker):
+        monkeypatch.setattr("sanzaru.mcp_tasks.extension.HEARTBEAT_SECONDS", 0.02)
+        # Not an OSError/ValueError: e.g. Databricks' KeyError for a token reply with no access_token.
+        mocker.patch("sanzaru.mcp_tasks.store.cancel_requested", side_effect=KeyError("access_token"))
+        release, _, body = _gate()
+        mocker.patch("sanzaru.tools.images_api.generate_image", side_effect=body)
+        with TestClient(server.build_http_app()) as client:
+            first = _call(client, "generate_image", {"prompt": "a"})["result"]["taskId"]
+            second = _call(client, "generate_image", {"prompt": "b"})["result"]["taskId"]
+            time.sleep(0.2)  # several failing beats
+            release.set()
+            done = [_until(client, t, lambda r: r["result"]["status"] != "working")["result"] for t in (first, second)]
+        assert [d["status"] for d in done] == ["completed", "completed"]
+
     def test_shutdown_mid_task_records_it_failed(self, server, mocker):
         import anyio
 
@@ -563,3 +661,28 @@ class TestStore:
         monkeypatch.setattr("sanzaru.mcp_tasks.store._TORN_READ_BACKOFF_SECONDS", 0)
         with pytest.raises(store.UnknownTaskError):
             anyio.run(store.load, record.task_id)
+
+
+@pytest.mark.integration
+class TestRoutes:
+    @staticmethod
+    def _registered(server):
+        import anyio
+
+        return {tool.name for tool in anyio.run(server.mcp.list_tools)}
+
+    def test_every_route_names_a_registered_tool(self, server):
+        assert set(server.TASK_ROUTES) <= self._registered(server)
+        assert "create_video" in server.TASK_ROUTES and "generate_image" in server.TASK_ROUTES
+
+    def test_a_tool_the_server_does_not_serve_gets_no_task(self, monkeypatch, tmp_path, media):
+        mod = _load_server(monkeypatch, tmp_path, tasks="1", hf_key=False)  # no key: no video tools
+        try:
+            assert "create_video" not in self._registered(mod)
+            assert set(mod.TASK_ROUTES) <= self._registered(mod)
+            with TestClient(mod.build_http_app()) as client:
+                reply = _call(client, "create_video", {"prompt": "x"})
+            assert reply.get("result", {}).get("resultType") != "task"
+            assert not list(media["video"].glob("sanzaru-task_*"))
+        finally:
+            sys.modules.pop("sanzaru.server", None)

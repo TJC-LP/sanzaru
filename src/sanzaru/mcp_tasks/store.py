@@ -104,6 +104,9 @@ class TaskRecord(BaseModel):
     error: dict[str, object] | None = None
     #: Which process runs a background task; heartbeats keep `updated_at` fresh.
     worker: str | None = None
+    #: When a provider task's status reads or downloads started failing in a row
+    #: (None while they succeed); bounds how long a transient failure is retried.
+    failing_since: float | None = None
 
     @property
     def terminal(self) -> bool:

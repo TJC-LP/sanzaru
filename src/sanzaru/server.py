@@ -175,24 +175,34 @@ if check_video_available() or check_audio_available() or check_image_available()
 
 # ==================== MCP TASKS (OPT-IN: SANZARU_TASKS=1) ====================
 # SEP-2663 on the SDK's generic Extension API; the full design is in mcp_tasks/extension.py.
-# Every tool a task can come from is routed here, registered or not: a route whose tool
-# is absent (no HF_KEY, no media path) is simply never matched.
-TASK_ROUTES: dict[str, TaskRoute] = {
+# A route exists only where its tool is registered, so each group sits behind the same
+# check as the tools themselves: a routed name the server does not serve must still get
+# the SDK's unknown-tool error, not a task (and a stray record) first.
+# tests/integration/test_mcp_tasks.py pins TASK_ROUTES to the registered tools.
+TASK_ROUTES: dict[str, TaskRoute] = {}
+if check_video_generation_available():
     # Provider-backed: the job id is the task; nothing runs in this process.
-    "create_video": TaskRoute("video", "video", poll_interval_ms=10_000),
-    "edit_video": TaskRoute("video", "video", poll_interval_ms=10_000),
-    "extend_video": TaskRoute("video", "video", poll_interval_ms=10_000),
-    "create_image": TaskRoute("image", "reference", poll_interval_ms=3_000),
-    # Background: no provider job exists, so the server runs the call itself.
-    "generate_image": TaskRoute("background", "reference", poll_interval_ms=3_000),
-    "edit_image": TaskRoute("background", "reference", poll_interval_ms=3_000),
-    "create_audio": TaskRoute("background", "audio", poll_interval_ms=3_000),
-    "generate_podcast": TaskRoute("background", "audio", poll_interval_ms=5_000),
-    "simulate_podcast": TaskRoute("background", "audio", poll_interval_ms=10_000),
-    "transcribe_audio": TaskRoute("background", "audio", poll_interval_ms=3_000),
-    "transcribe_with_enhancement": TaskRoute("background", "audio", poll_interval_ms=3_000),
-    "chat_with_audio": TaskRoute("background", "audio", poll_interval_ms=3_000),
-}
+    TASK_ROUTES |= {
+        "create_video": TaskRoute("video", "video", poll_interval_ms=10_000),
+        "edit_video": TaskRoute("video", "video", poll_interval_ms=10_000),
+        "extend_video": TaskRoute("video", "video", poll_interval_ms=10_000),
+    }
+if check_image_available():
+    TASK_ROUTES |= {
+        "create_image": TaskRoute("image", "reference", poll_interval_ms=3_000),
+        # Background: no provider job exists, so the server runs the call itself.
+        "generate_image": TaskRoute("background", "reference", poll_interval_ms=3_000),
+        "edit_image": TaskRoute("background", "reference", poll_interval_ms=3_000),
+    }
+if check_audio_available():
+    TASK_ROUTES |= {
+        "create_audio": TaskRoute("background", "audio", poll_interval_ms=3_000),
+        "generate_podcast": TaskRoute("background", "audio", poll_interval_ms=5_000),
+        "simulate_podcast": TaskRoute("background", "audio", poll_interval_ms=10_000),
+        "transcribe_audio": TaskRoute("background", "audio", poll_interval_ms=3_000),
+        "transcribe_with_enhancement": TaskRoute("background", "audio", poll_interval_ms=3_000),
+        "chat_with_audio": TaskRoute("background", "audio", poll_interval_ms=3_000),
+    }
 
 TASKS_ENABLED = check_tasks_enabled()
 _task_runner = BackgroundRunner()

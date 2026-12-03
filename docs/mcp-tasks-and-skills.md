@@ -24,7 +24,8 @@ A call becomes a task only when **both** of these hold:
 1. **The request declared the extension.** The check is per request, on
    `_meta["io.modelcontextprotocol/clientCapabilities"].extensions`. SEP-2663 forbids returning
    a task to a client that did not declare it.
-2. **The tool has a route** (`TASK_ROUTES` in `server.py`).
+2. **The tool has a route** (`TASK_ROUTES` in `server.py`). A route exists only when its tool is
+   registered, so a name this server does not serve still gets the SDK's unknown-tool error.
 
 | Kind | Tools | Who runs the work | Poll interval |
 |---|---|---|---|
@@ -46,10 +47,11 @@ Some calls stay ordinary results even with Tasks on:
 | Event | Provider-backed | Background |
 |---|---|---|
 | `tools/call` | Runs the tool inline. It submits and returns at once. The returned job is recorded and the call answers `resultType: "task"`. | Writes the record, starts the work in the server-lifetime task group, and answers `resultType: "task"` at once. |
-| `tasks/get` while working | Reads the provider's status and reports it in `statusMessage`. | Answers from the record. A heartbeat rewrites it every 20 s. |
-| Finished | Downloads the output, as `wait_for(download=true)` would, then records the result. The result is the submitted job plus `status: "completed"` and `file`. | Records the tool's `CallToolResult`. |
+| `tasks/get` while working | Reads the provider's status and reports it in `statusMessage`. | Answers from the record. A heartbeat rewrites it every 20 s; a heartbeat that errors is logged and skipped, never allowed to fail the server's task group. |
+| Finished | Downloads the output, as `wait_for(download=true)` would, under a name derived from the job id (so a repeated download overwrites), then records the result. The result is the submitted job plus `status: "completed"` and `file`. | Records the tool's `CallToolResult`. |
 | The tool ran and failed | `completed`, with an `isError` result (e.g. a moderation rejection). | `completed`, with the tool's `isError` result. |
-| JSON-RPC-level failure | Not applicable: a failed status read keeps the task `working` and is retried on the next poll. | `failed`, for a crash, a server shutdown mid-task, or a worker silent for 120 s. |
+| Status read or download fails | Transient errors (network, 5xx, 429) keep the task `working` and retry on the next poll, for up to 30 min in a row. A permanent error (a job with no output, a 404), or the end of that window, ends it `completed` with an `isError` result; after a transient run the result names the `wait_for` call that picks the job up later. | Not applicable. |
+| JSON-RPC-level failure | Not applicable. | `failed`, for a crash, a server shutdown mid-task, or a worker silent for 120 s. |
 | `tasks/cancel` | Asks the provider to cancel. The next poll that sees the cancellation reports `cancelled`. | Cancels in place if this process runs it. Otherwise writes a marker that the owning process's heartbeat picks up. |
 | `tasks/update` | Accepted and ignored. No sanzaru task enters `input_required`. | Same. |
 

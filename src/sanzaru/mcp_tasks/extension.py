@@ -51,7 +51,7 @@ from mcp.shared.exceptions import MCPError
 from mcp_types import CallToolRequestParams, CallToolResult, RequestParams, TextContent
 from mcp_types.jsonrpc import INTERNAL_ERROR, INVALID_PARAMS
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
-from pydantic import Field
+from pydantic import Field, ValidationError
 
 from ..config import logger
 from ..storage.protocol import PathType
@@ -70,6 +70,10 @@ HEARTBEAT_SECONDS = 20.0
 #: A `working` background record not rewritten for this long is reported lost.
 #: Six missed beats: generous enough that a slow storage write is not a death.
 STALE_AFTER_SECONDS = 120.0
+#: A provider task whose status reads or download keep failing transiently ends
+#: (`completed` with `isError`) after this long, rather than polling until its TTL.
+#: The provider still holds the job, so `wait_for` can pick it up later.
+PROVIDER_RETRY_SECONDS = 30 * 60.0
 
 RouteKind = Literal["video", "image", "background"]
 
@@ -224,14 +228,40 @@ async def _poll_image(job_id: str) -> _Poll:
 
 
 async def _download(kind: RouteKind, job_id: str) -> str:
-    """Save a finished job's output; returns the stored filename (deterministic, so a re-run overwrites)."""
+    """Save a finished job's output; returns the stored filename.
+
+    The name derives from the job id, so a repeated download (a record write that
+    failed after it, or two replicas polling one task) overwrites rather than
+    leaving copies. `download_video` already names by id; `download_image` would
+    otherwise pick a fresh timestamped name each call.
+    """
     if kind == "video":
         from ..tools import video
 
         return (await video.download_video(job_id))["filename"]
     from ..tools import image
+    from ..utils import generate_filename
 
-    return (await image.download_image(job_id))["filename"]
+    return (await image.download_image(job_id, filename=generate_filename(job_id, "png")))["filename"]
+
+
+def _is_permanent(exc: Exception) -> bool:
+    """Whether retrying a status read or download can never succeed.
+
+    Permanent: a 4xx other than timeout, conflict or rate limit (e.g. a 404 for a
+    job the provider no longer knows), and the `ValueError` the tools raise for
+    a job that holds no output (`No image generation found ...`). Not permanent:
+    a reply that did not parse, whatever its status. A gateway's HTML page on a 200
+    surfaces as a `HiggsfieldAPIError` with status 200, or as the `ValueError`
+    subclasses `JSONDecodeError` / `ValidationError`, and the next poll may not
+    repeat it. Everything not permanent is retried within `PROVIDER_RETRY_SECONDS`.
+    """
+    status = getattr(exc, "status_code", None)
+    if isinstance(status, int):
+        return 400 <= status < 500 and status not in (408, 409, 429)
+    if isinstance(exc, (json.JSONDecodeError, ValidationError)):
+        return False
+    return isinstance(exc, ValueError)
 
 
 async def _cancel_provider(kind: RouteKind, job_id: str) -> None:
@@ -331,10 +361,18 @@ class BackgroundRunner:
                     async def heartbeat() -> None:
                         while True:
                             await anyio.sleep(HEARTBEAT_SECONDS)
-                            if await store.cancel_requested(record):
-                                self._cancelled.add(task_id)
-                                scope.cancel()
-                                return
+                            # Nothing here may raise out of the heartbeat: the exception
+                            # would leave `_run` and fail the server-wide task group,
+                            # taking every other background task with it. Two guards, so
+                            # a cancel check that keeps failing still lets the beat land
+                            # (a skipped beat makes other replicas call the task stale).
+                            try:
+                                if await store.cancel_requested(record):
+                                    self._cancelled.add(task_id)
+                                    scope.cancel()
+                                    return
+                            except Exception:  # noqa: BLE001 - see above
+                                logger.warning("task %s: cancel check failed", record.tool, exc_info=True)
                             record.status_message = f"{record.tool}: running for {_elapsed(started)}"
                             try:
                                 await store.save(record)
@@ -561,22 +599,19 @@ class Tasks(Extension):
                 return record
             try:
                 poll = await _POLLERS[record.kind](job_id)
-            except Exception as exc:  # noqa: BLE001 - a failed status read is not a failed job
-                logger.warning("task %s: status check failed", record.task_id[:8], exc_info=True)
-                record.status_message = f"Status check failed, will retry: {exc}"[:300]
-                return record
+            except Exception as exc:  # noqa: BLE001 - classified: retried unless permanent
+                return await self._provider_error(record, job_id, "Status check", exc)
             if poll.status == "working":
-                if poll.message != record.status_message:
+                if poll.message != record.status_message or record.failing_since is not None:
                     record.status_message = poll.message
+                    record.failing_since = None
                     await store.save(record)
                 return record
             if poll.status == "done":
                 try:
                     filename = await _download(record.kind, job_id)
-                except Exception as exc:  # noqa: BLE001 - retried on the next poll
-                    logger.warning("task %s: download failed", record.task_id[:8], exc_info=True)
-                    record.status_message = f"Finished; download failed, will retry: {exc}"[:300]
-                    return record
+                except Exception as exc:  # noqa: BLE001 - classified: retried unless permanent
+                    return await self._provider_error(record, job_id, "Download", exc)
                 record.status = "completed"
                 record.result = _json_result({**(record.job or {}), "status": "completed", "file": filename})
                 record.status_message = f"Saved {filename}"
@@ -590,3 +625,40 @@ class Tasks(Extension):
             await store.save(record)
             self._locks.pop(record.task_id, None)
             return record
+
+    async def _provider_error(self, record: TaskRecord, job_id: str, stage: str, exc: Exception) -> TaskRecord:
+        """A status read or download raised: keep polling, or end the task with an error result.
+
+        A transient failure keeps the task `working` until it has failed for
+        `PROVIDER_RETRY_SECONDS` in a row; a permanent one ends it at once. Either
+        way the ending is `completed` with `isError` (SEP-2663 keeps `failed` for
+        JSON-RPC errors), never a task that polls until its TTL.
+        """
+        now = time.time()
+        first = record.failing_since is None
+        if first:
+            record.failing_since = now
+        permanent = _is_permanent(exc)
+        if not permanent and now - (record.failing_since or now) < PROVIDER_RETRY_SECONDS:
+            logger.warning("task %s: %s failed, will retry", record.task_id[:8], stage.lower(), exc_info=True)
+            record.status_message = f"{stage} failed, will retry: {exc}"[:300]
+            if first:
+                try:
+                    await store.save(record)  # persists failing_since, so the bound spans replicas
+                except Exception:  # noqa: BLE001 - the next poll tries again
+                    logger.warning("task %s: could not record the failure", record.task_id[:8], exc_info=True)
+            return record
+        logger.warning("task %s: %s failed; ending the task", record.task_id[:8], stage.lower(), exc_info=True)
+        message = f"{job_id}: {stage.lower()} failed: {exc}"
+        if not permanent:
+            minutes = int((now - (record.failing_since or now)) // 60)
+            message += (
+                f" (still failing after {minutes} min). The provider may still hold the job: "
+                f"wait_for(['{job_id}'], download=true) picks it up."
+            )
+        record.status = "completed"
+        record.result = _error_result(message[:1000])
+        record.status_message = message[:300]
+        await store.save(record)
+        self._locks.pop(record.task_id, None)
+        return record
