@@ -12,6 +12,8 @@
 
 A **stateless**, lightweight **MCP** server **and agent CLI** that wraps **Higgsfield video generation** (Seedance 2.5, Kling 3.0) and **OpenAI's image, transcription, audio and TTS APIs**, plus ElevenLabs for podcasts.
 
+> **0.16.0:** image tools default to gpt-image-2.6 (Flare for generation, Sunburst for edits); pin a `gpt-image-2.5-*` model to keep 2.5 output. `HIGGSFIELD_ALLOW_HTTP_HOSTS` lets `HIGGSFIELD_BASE_URL` reach a named credential proxy over plain http, and a plain-http base URL never goes through `HTTP_PROXY`/`ALL_PROXY`.
+>
 > **0.14.0:** the base install is the agent CLI only. Anything that launches the MCP server (`.mcp.json`, Claude Desktop, `sanzaru serve`) must install `sanzaru[mcp]` or `sanzaru[all]`. `HIGGSFIELD_BASE_URL` can point video at a credential proxy.
 >
 > **0.13.0:** OpenAI removed the Sora Videos API and every Sora model on 2026-09-24. sanzaru now generates video through the [Higgsfield API](https://higgsfield.ai/higgsfield-api) — set `HF_KEY`. Old `video_…` ids and the `list_videos` / `delete_video` / `remix_video` tools are gone.
@@ -27,7 +29,7 @@ A **stateless**, lightweight **MCP** server **and agent CLI** that wraps **Higgs
 - One `wait_for(download=true)` call waits server-side and saves the file into your media directory
 
 ### Image Generation
-- Generate images with gpt-image-2.5 (sunburst/flare, recommended), gpt-image-2, gpt-image-1.5, or GPT-5
+- Generate images with gpt-image-2.6 (sunburst/flare, recommended), gpt-image-2, gpt-image-1.5, or GPT-5
 - Edit and compose images with up to 16 inputs
 - Iterative refinement via Responses API
 - Crop a reference image to a video aspect ratio (image-to-video framing follows the image)
@@ -116,7 +118,7 @@ uv tool install sanzaru && export OPENAI_API_KEY=sk-...
 # One command: price → submit → wait → download → print the file path
 sanzaru video create "a tabby cat stretches on a windowsill" --duration 4 --resolution 480p --max-cost 1 -o ./cat.mp4 | jq -r .result.file.path
 
-# Synchronous image generation (gpt-image-2.5), batch fan-out, JSONL output
+# Synchronous image generation (gpt-image-2.6), batch fan-out, JSONL output
 sanzaru image generate "app icon" "hero banner" --quality high -o ./art/
 
 sanzaru capabilities   # machine-readable: what's enabled here
@@ -256,7 +258,7 @@ wait_for([video.id], download=True)
 
 ### Generate with Reference Image
 ```python
-# 1. Generate reference image (gpt-image-2.5-flare, synchronous)
+# 1. Generate reference image (gpt-image-2.6-flare, synchronous)
 generate_image(
     prompt="futuristic pilot in mech cockpit",
     size="1536x1024",
