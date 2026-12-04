@@ -40,7 +40,8 @@ Some calls stay ordinary results even with Tasks on:
 - **Provider-backed calls that submitted nothing.** That covers a dry run, a refusal over
   `max_cost_usd`, and any error. There is no job to wait on.
 - **Background calls when the server lifespan is not running**, for example when the server is
-  embedded somewhere that never enters it. These run inline as before.
+  embedded somewhere that never enters it, or when the task record cannot be written (a
+  read-only media directory, a full disk, a storage error). These run inline as before.
 
 ### Lifecycle
 
@@ -50,7 +51,7 @@ Some calls stay ordinary results even with Tasks on:
 | `tasks/get` while working | Reads the provider's status and reports it in `statusMessage`. | Answers from the record. A heartbeat rewrites it every 20 s; a heartbeat that errors is logged and skipped, never allowed to fail the server's task group. |
 | Finished | Downloads the output, as `wait_for(download=true)` would, under a name derived from the job id (so a repeated download overwrites), then records the result. The result is the submitted job plus `status: "completed"` and `file`. | Records the tool's `CallToolResult`. |
 | The tool ran and failed | `completed`, with an `isError` result (e.g. a moderation rejection). | `completed`, with the tool's `isError` result. |
-| Status read or download fails | Transient errors (network, 5xx, 429) keep the task `working` and retry on the next poll, for up to 30 min in a row. A permanent error (a job with no output, a 404), or the end of that window, ends it `completed` with an `isError` result; after a transient run the result names the `wait_for` call that picks the job up later. | Not applicable. |
+| Status read or download fails | Transient errors (network, 5xx, 429) and account errors (401, 402, 403: a rotated key or an empty balance, which can be fixed while the provider keeps the job) keep the task `working` and retry on the next poll, for up to 30 min in a row. A permanent error (a job with no output, a 404, an expired output), or the end of that window, ends it `completed` with an `isError` result; after a retried run the result names the `wait_for` call that picks the job up later. | Not applicable. |
 | JSON-RPC-level failure | Not applicable. | `failed`, for a crash, a server shutdown mid-task, or a worker silent for 120 s. |
 | `tasks/cancel` | Asks the provider to cancel. The next poll that sees the cancellation reports `cancelled`. | Cancels in place if this process runs it. Otherwise writes a marker that the owning process's heartbeat picks up. |
 | `tasks/update` | Accepted and ignored. No sanzaru task enters `input_required`. | Same. |
@@ -89,6 +90,10 @@ What this means operationally:
 - **Background tasks die with their process.** The next `tasks/get` after the heartbeat goes
   stale reports `failed`, so a task never stays `working` forever. A simulated podcast keeps its
   own checkpoints and `resume` path regardless.
+- **A terminal status is final.** If a replica reports a silent task `failed` while its worker
+  is in fact still alive, the worker finds the terminal record at its next heartbeat and stops.
+  Neither the heartbeat nor the final write replaces it. The storage protocol has no
+  compare-and-set, so this narrows the race to one read and one write rather than closing it.
 - **Cancelling a task on another replica is cooperative**: the owner process sees the cancel
   marker within one heartbeat.
 

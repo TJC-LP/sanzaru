@@ -511,9 +511,16 @@ after 2.3.0), so both are hand-built on `Extension`/`MethodBinding`. Things that
 - **Background tasks run in `BackgroundRunner`'s task group, entered from the server lifespan**
   (once per run in mcp 2.x, not per request). `start()` is called from inside the request so
   the spawned task inherits its contextvars, which is what scopes storage to the caller on a
-  multi-tenant backend; a test pins it. Without the lifespan, background routes run inline.
+  multi-tenant backend; a test pins it. Without the lifespan, or when the record write fails,
+  background routes run inline.
 - **`completed` vs `failed` is SEP-2663's split**: a tool that ran and failed is `completed`
   with `isError`; `failed` is a crash, a shutdown, or a worker whose heartbeat went stale.
+- **Provider read failures are classified** (`_is_permanent`). Transient errors and the account
+  statuses 401/402/403 retry for `PROVIDER_RETRY_SECONDS` in a row, then end with a `wait_for`
+  hint: a rotated key must not strand a billed job. A 404, a Higgsfield `not_found` (an expired
+  output answers 403) or a job with no output ends at once.
+- **A terminal record is final.** A background owner re-reads its record before each heartbeat
+  and its final write, and stops if another replica already ended the task (`_ended_elsewhere`).
 - **Records are the only state**, one JSON file per task in the storage backend: the id is a
   192-bit bearer token, the filename is its digest (reserved in `reject_reserved_name`), every
   read checks the owner identity and answers "not found" for anyone else. Storage writes are

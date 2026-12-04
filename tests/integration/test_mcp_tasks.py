@@ -390,6 +390,53 @@ class TestProviderBacked:
         # The window counts failures in a row: an earlier, recovered outage does not end the task.
         assert reply["status"] == "working"
 
+    @pytest.mark.parametrize("source", ["higgsfield_401", "higgsfield_403_credits", "openai_401"])
+    def test_an_account_error_is_retried_and_ends_with_the_way_back(self, server, monkeypatch, mocker, source):
+        """A rotated key or an empty balance says nothing about the billed job: fixing it must still work."""
+        import httpx
+        import openai
+
+        from sanzaru.higgsfield.errors import error_from_response
+
+        monkeypatch.setattr("sanzaru.mcp_tasks.extension.PROVIDER_RETRY_SECONDS", 0.2)
+        if source == "openai_401":
+            job, tool = "resp_abc", "create_image"
+            response = httpx.Response(401, request=httpx.Request("GET", "https://api.openai.com/v1/responses/x"))
+            exc: Exception = openai.AuthenticationError("Incorrect API key", response=response, body=None)
+            mocker.patch("sanzaru.tools.image.create_image", return_value={"id": job, "status": "queued"})
+            mocker.patch("sanzaru.tools.image.get_image_status", side_effect=exc)
+        else:
+            job, tool = JOB, "create_video"
+            exc = error_from_response(401 if source == "higgsfield_401" else 403, "no")
+            mocker.patch("sanzaru.tools.video.create_video", return_value=_QUEUED)
+            mocker.patch("sanzaru.tools.video.get_video_status", side_effect=exc)
+        with TestClient(server.build_http_app()) as client:
+            task_id = _call(client, tool, {"prompt": "x"})["result"]["taskId"]
+            first = _get(client, task_id)["result"]
+            time.sleep(0.3)
+            done = _get(client, task_id)["result"]
+        assert first["status"] == "working"
+        assert done["status"] == "completed" and done["result"]["isError"] is True
+        assert f"wait_for(['{job}'], download=true)" in done["result"]["content"][0]["text"]
+
+    def test_an_expired_output_ends_the_task_even_though_it_answers_403(self, server, mocker):
+        from sanzaru.higgsfield.errors import HiggsfieldAPIError
+
+        expired = HiggsfieldAPIError(
+            "The output is no longer available", status_code=403, detail="output expired", kind="not_found"
+        )
+        mocker.patch("sanzaru.tools.video.create_video", return_value=_QUEUED)
+        mocker.patch(
+            "sanzaru.tools.video.get_video_status",
+            return_value={"id": JOB, "status": "completed", "done": True, "error": None, "video_url": "https://cdn/x"},
+        )
+        mocker.patch("sanzaru.tools.video.download_video", side_effect=expired)
+        with TestClient(server.build_http_app()) as client:
+            task_id = _call(client, "create_video", {"prompt": "x"})["result"]["taskId"]
+            done = _get(client, task_id)["result"]
+        assert done["status"] == "completed" and done["result"]["isError"] is True
+        assert "no longer available" in done["result"]["content"][0]["text"]
+
 
 # ---------------------------------------------------------------------------
 # Background: work that outlives its request
@@ -563,6 +610,19 @@ class TestNeverLoseASubmittedJob:
         assert reply["resultType"] == "complete"
         assert _payload(reply)["id"] == JOB
 
+    def test_a_background_call_whose_record_cannot_be_written_runs_inline(self, server, mocker):
+        mocker.patch(
+            "sanzaru.tools.images_api.generate_image",
+            return_value={"filename": "out.png", "size": (1024, 1024), "format": "png", "usage": None},
+        )
+        mocker.patch("sanzaru.mcp_tasks.extension.store.save", side_effect=PermissionError("read-only volume"))
+        with TestClient(server.build_http_app()) as client:
+            reply = _call(client, "generate_image", {"prompt": "x"})
+        # Same answer as with tasks off, rather than a JSON-RPC error for a call that would have worked.
+        assert "error" not in reply, reply
+        assert reply["result"]["resultType"] == "complete"
+        assert _payload(reply["result"])["filename"] == "out.png"
+
     def test_a_video_task_survives_a_server_restart(self, monkeypatch, tmp_path, media, mocker):
         mocker.patch("sanzaru.tools.video.create_video", return_value=_QUEUED)
         mocker.patch(
@@ -612,6 +672,39 @@ class TestBackgroundLifecycle:
             release.set()
             done = [_until(client, t, lambda r: r["result"]["status"] != "working")["result"] for t in (first, second)]
         assert [d["status"] for d in done] == ["completed", "completed"]
+
+    def test_the_owner_never_overwrites_a_task_another_replica_ended(self, server, monkeypatch, mocker):
+        monkeypatch.setattr("sanzaru.mcp_tasks.extension.HEARTBEAT_SECONDS", 0.02)
+        ended = threading.Event()
+        real_load, real_save = store.load, store.save
+
+        async def another_replica_ends_it(record):
+            # Another replica saw no beat for 120 s and told the client the task failed.
+            # Written from inside the beat, on the server's loop, so the test does not race
+            # the owner's own read-then-write (that race is narrowed, not closed, by design).
+            if not ended.is_set():
+                stored = await real_load(record.task_id)
+                stored.status, stored.error = "failed", {"code": -32603, "message": "stopped reporting progress"}
+                await real_save(stored)
+                ended.set()
+            return False
+
+        mocker.patch("sanzaru.mcp_tasks.store.cancel_requested", side_effect=another_replica_ends_it)
+        release, _, body = _gate()
+        mocker.patch("sanzaru.tools.images_api.generate_image", side_effect=body)
+        with TestClient(server.build_http_app()) as client:
+            task_id = _call(client, "generate_image", {"prompt": "x"})["result"]["taskId"]
+            deadline = time.monotonic() + 5
+            while server._task_runner.owns(task_id) and time.monotonic() < deadline:
+                time.sleep(0.01)
+            still_running = server._task_runner.owns(task_id)
+            release.set()
+            reply = _get(client, task_id)["result"]
+        # The work stopped (the client may be re-running it), and `failed` stayed final (SEP-2663).
+        assert ended.is_set()
+        assert still_running is False
+        assert reply["status"] == "failed"
+        assert "stopped reporting progress" in reply["error"]["message"]
 
     def test_shutdown_mid_task_records_it_failed(self, server, mocker):
         import anyio

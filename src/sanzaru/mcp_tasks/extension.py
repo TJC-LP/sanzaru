@@ -54,6 +54,7 @@ from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import Field, ValidationError
 
 from ..config import logger
+from ..higgsfield.errors import HiggsfieldAPIError
 from ..storage.protocol import PathType
 from . import store
 from .store import TaskRecord, UnknownTaskError, iso
@@ -74,6 +75,11 @@ STALE_AFTER_SECONDS = 120.0
 #: (`completed` with `isError`) after this long, rather than polling until its TTL.
 #: The provider still holds the job, so `wait_for` can pick it up later.
 PROVIDER_RETRY_SECONDS = 30 * 60.0
+#: 4xx answers that say nothing final about the job: a timeout, a conflict, a rate
+#: limit, and the account statuses. A rotated key (401), an unpaid balance (402) or
+#: Higgsfield's "insufficient credits" (403) can be fixed while the provider keeps
+#: the job, so they are retried like a 5xx rather than ending a billed render.
+_RETRYABLE_4XX = frozenset({401, 402, 403, 408, 409, 429})
 
 RouteKind = Literal["video", "image", "background"]
 
@@ -248,17 +254,21 @@ async def _download(kind: RouteKind, job_id: str) -> str:
 def _is_permanent(exc: Exception) -> bool:
     """Whether retrying a status read or download can never succeed.
 
-    Permanent: a 4xx other than timeout, conflict or rate limit (e.g. a 404 for a
-    job the provider no longer knows), and the `ValueError` the tools raise for
-    a job that holds no output (`No image generation found ...`). Not permanent:
-    a reply that did not parse, whatever its status. A gateway's HTML page on a 200
-    surfaces as a `HiggsfieldAPIError` with status 200, or as the `ValueError`
-    subclasses `JSONDecodeError` / `ValidationError`, and the next poll may not
-    repeat it. Everything not permanent is retried within `PROVIDER_RETRY_SECONDS`.
+    Permanent: the provider says the job or its output is gone (a 404, or a
+    Higgsfield `not_found`, which an expired output answers with 403 or 410), any
+    other 4xx outside `_RETRYABLE_4XX` (a request it will never accept), and the
+    `ValueError` the tools raise for a job that holds no output (`No image
+    generation found ...`). Not permanent: a reply that did not parse, whatever its
+    status. A gateway's HTML page on a 200 surfaces as a `HiggsfieldAPIError` with
+    status 200, or as the `ValueError` subclasses `JSONDecodeError` /
+    `ValidationError`, and the next poll may not repeat it. Everything not permanent
+    is retried within `PROVIDER_RETRY_SECONDS`.
     """
+    if isinstance(exc, HiggsfieldAPIError) and exc.kind == "not_found":
+        return True
     status = getattr(exc, "status_code", None)
     if isinstance(status, int):
-        return 400 <= status < 500 and status not in (408, 409, 429)
+        return 400 <= status < 500 and status not in _RETRYABLE_4XX
     if isinstance(exc, (json.JSONDecodeError, ValidationError)):
         return False
     return isinstance(exc, ValueError)
@@ -282,6 +292,24 @@ _POLLERS: dict[RouteKind, Callable[[str], Awaitable[_Poll]]] = {"video": _poll_v
 # ---------------------------------------------------------------------------
 # Background runner
 # ---------------------------------------------------------------------------
+
+
+async def _ended_elsewhere(record: TaskRecord) -> bool:
+    """Whether the stored record is already terminal: another process ended this task.
+
+    The one case today is `Tasks._check_alive` on a replica that saw no heartbeat for
+    `STALE_AFTER_SECONDS` and reported the task `failed`. SEP-2663 makes a terminal
+    status final, and the client may already be running the work again, so the owner
+    must neither overwrite that record nor finish unannounced. The storage protocol
+    has no compare-and-set: this narrows the race to one read and one write rather
+    than closing it. A record that cannot be read is not taken as ended, because
+    skipping beats is what makes other replicas end tasks in the first place.
+    """
+    try:
+        return (await store.load(record.task_id)).terminal
+    except Exception:  # noqa: BLE001 - unknown is not ended; see above
+        return False
+
 
 ToolCall = Callable[[], Awaitable[HandlerResult]]
 
@@ -373,6 +401,11 @@ class BackgroundRunner:
                                     return
                             except Exception:  # noqa: BLE001 - see above
                                 logger.warning("task %s: cancel check failed", record.tool, exc_info=True)
+                            if await _ended_elsewhere(record):
+                                logger.warning("task %s: another process ended it; stopping", record.tool)
+                                self._cancelled.add(task_id)
+                                scope.cancel()
+                                return
                             record.status_message = f"{record.tool}: running for {_elapsed(started)}"
                             try:
                                 await store.save(record)
@@ -432,6 +465,10 @@ class BackgroundRunner:
 
     @staticmethod
     async def _save_quietly(record: TaskRecord) -> None:
+        """Write a background task's final state, unless another process already wrote one."""
+        if await _ended_elsewhere(record):
+            logger.warning("task %s: another process already ended it; keeping that state", record.tool)
+            return
         try:
             await store.save(record)
         except Exception:  # noqa: BLE001 - nothing left to report it to; the staleness check covers it
@@ -495,7 +532,14 @@ class Tasks(Extension):
             worker=PROCESS_ID,
         )
         # Durable before returned (SEP-2663): the id must resolve on the first tasks/get.
-        await store.save(record)
+        try:
+            await store.save(record)
+        except Exception:  # noqa: BLE001 - nothing has run and no id has gone out yet
+            # A read-only media directory, a full disk or a storage 5xx: the task
+            # cannot be tracked, but the tool may not need to write at all (the
+            # transcription tools only read). Answer as if tasks were off.
+            logger.exception("%s: could not record a task; running it inline", tool)
+            return await call_next(ctx)
         self._runner.start(record, lambda: call_next(ctx))
         return create_task_result(record)
 
