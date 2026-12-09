@@ -211,8 +211,13 @@ recipe, so each of these rules is a measurement (2026-12-09, ~650 sessions), and
   its lead-in 15 times in 20, "Say hello to our listeners, then introduce yourself" became a
   self-introduction 7 in 12. Tagged, those lines failed 2 in 156.
 - **`completed` is not proof the text was read.** Every one of those failures ended `completed`, so
-  each chunk is scored against the response's own transcript (`READ_MIN_SIMILARITY` 0.85; good
-  renders score ≥ 0.94) and re-rendered, `READ_ATTEMPTS` (3) in all, before `TTSAPIError`.
+  each chunk is scored against the response's own transcript and re-rendered, `READ_ATTEMPTS` (3)
+  in all, before `TTSAPIError`. The score is `read_coverage`, the share of the text's **letters**
+  the transcript says in order (`READ_MIN_COVERAGE` 0.9), and it must not become a word-level
+  ratio: the model writes "72°F" as "72 degrees Fahrenheit" and a URL as "sanzaru dot dev slash
+  docs", which scored 0.4–0.8 by words on correct readings and would fail them on every attempt.
+  Respellings touch only digits and symbols; failures drop ordinary words. By letters, faithful
+  reads scored ≥ 0.99 and failures ≤ 0.81.
   Connection failures share that loop: the HTTP client's retries do not cover a WebSocket, and
   "timed out during opening handshake" happened 3 times in 288 sessions.
 - **`max_output_tokens` is `"inf"`.** A 4000-character chunk is ~4.8k audio plus ~1.1k transcript

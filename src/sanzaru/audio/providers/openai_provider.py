@@ -18,7 +18,8 @@ from measurements on 2026-12-09:
   three words in 15 of 20 renders, and "Say hello to our listeners, then
   introduce yourself" became a self-introduction in 7 of 12 even with a firmer
   prompt. Inside tags, with instructions that say the script is not addressed
-  to the model, the same lines failed 1 time in 72.
+  to the model, the same lines failed 1 time in 72, and 2 in 156 on a fresh
+  sample.
 - **Out of band** (`conversation: "none"` with an explicit `input`), so a chunk
   carries no context from anything else.
 - **`max_output_tokens` is `"inf"`.** A 4000-character chunk is about four
@@ -26,9 +27,14 @@ from measurements on 2026-12-09:
   4096 a numeric cap allows. Chunks of clean prose up to 4000 characters read
   through to the last word.
 - **`completed` is not proof the text was read.** Every failure above ended
-  `completed`. The response's own transcript exposed each one (0.0-0.6 against
-  >= 0.94 on good renders), so every chunk is scored against it and re-rendered
-  before failing.
+  `completed`, so every chunk is scored against the response's own transcript
+  and re-rendered before failing. The score is `read_coverage`, the share of
+  the text's *letters* the transcript says in order, not a word-level ratio:
+  the model writes "72°F" as "72 degrees Fahrenheit", a URL as "sanzaru dot dev
+  slash docs" and "3rd" as "third", which scored 0.4-0.8 by words on lines it
+  read correctly and would have failed them on every attempt. Respellings only
+  touch digits and symbols, while every measured failure dropped or replaced
+  ordinary words: by letters, good reads scored >= 0.99 and failures <= 0.81.
 - **Connections fail transiently** ("timed out during opening handshake", 3 in
   288 sessions at 8 in flight), and the HTTP client's automatic retries do not
   cover a WebSocket, so connection errors go through the same attempt loop.
@@ -42,6 +48,9 @@ is pydub: the CLI startup-weight test forbids either at `sanzaru.cli` import.
 from __future__ import annotations
 
 import base64
+import re
+import unicodedata
+from difflib import SequenceMatcher
 from importlib.util import find_spec
 from typing import TYPE_CHECKING, cast, get_args
 
@@ -83,11 +92,15 @@ DEFAULT_OPENAI_TTS_CONCURRENCY = 8
 # reading the transcript check refuses. The worst measured line failed 1 in 12,
 # so three attempts put a hard failure near 1 in 1700.
 READ_ATTEMPTS = 3
-# Word-level similarity (verification.similarity) between the chunk and the
-# model's own transcript. Good renders scored >= 0.94, including numbers and
-# currency; refusals, answers and partial reads scored 0.0-0.6, and a dropped
-# three-word lead-in 0.82.
-READ_MIN_SIMILARITY = 0.85
+# `read_coverage` floor. Over ~730 measured transcripts every faithful read
+# scored >= 0.99 (respelled symbols included) and every refusal, answer,
+# translation, partial read or dropped lead-in <= 0.81. The gap is deliberate
+# on both sides: a false refusal costs three billed renders and then the whole
+# episode. One known miss: a dropped single leading word ("Say hello..." read
+# as "Hello...", 3 times in ~230 imperative lines) scores 0.93 and passes.
+READ_MIN_COVERAGE = 0.9
+# Usually unspoken, so not counted against a reading of a URL.
+_UNSPOKEN = re.compile(r"\b(?:https?://|www\.)", re.IGNORECASE)
 # Rendering runs ~7x faster than real time (240 s of audio in ~31 s), so a
 # 4000-character chunk finishes in well under a minute. Generous on purpose:
 # the bound exists so a stalled socket cannot hold a limiter slot forever.
@@ -107,6 +120,31 @@ def is_legacy_speech_model(model: str) -> bool:
 def chunk_timeout(text: str) -> float:
     """Seconds one chunk may take, connection and retries excluded."""
     return _TIMEOUT_BASE_SECONDS + _TIMEOUT_SECONDS_PER_CHAR * len(text)
+
+
+def _letters(text: str) -> str:
+    folded = unicodedata.normalize("NFKC", text).casefold()
+    return "".join(ch for ch in folded if ch.isalpha())
+
+
+def read_coverage(text: str, transcript: str) -> float:
+    """Share of `text`'s letters that `transcript` says, in order (0-1).
+
+    Letters only, on purpose: digits and symbols are exactly what the model
+    respells ("72°F" -> "72 degrees Fahrenheit", "$4.2M" -> "4.2M"), and an
+    expansion only *adds* letters, which recall does not penalise. What it does
+    catch is ordinary words going missing, which is what every measured failure
+    looked like. A text with no letters at all has nothing to check.
+
+    Recall only: a reading with a short reply *appended* would pass. None of
+    ~800 measured sessions did that; they replaced or dropped text instead.
+    """
+    want = _letters(_UNSPOKEN.sub(" ", text))
+    if not want:
+        return 1.0
+    got = _letters(transcript)
+    matched = sum(block.size for block in SequenceMatcher(None, want, got, autojunk=False).get_matching_blocks())
+    return matched / len(want)
 
 
 def reader_instructions(delivery: str | None) -> str:
@@ -195,8 +233,6 @@ class OpenAITTSProvider:
 
     async def _read_aloud(self, request: SpeechRequest) -> bytes:
         """PCM for one chunk, re-rendered until the transcript matches the text."""
-        from ..verification import similarity
-
         last: TTSAPIError | None = None
         for attempt in range(1, READ_ATTEMPTS + 1):
             if attempt > 1:
@@ -212,11 +248,12 @@ class OpenAITTSProvider:
             except _RetryableReadError as exc:
                 last = exc
             else:
-                score = await anyio.to_thread.run_sync(similarity, request.text, transcript)
-                if pcm and score >= READ_MIN_SIMILARITY:
+                # Off the loop: ~0.3 s on a 4000-character chunk.
+                score = await anyio.to_thread.run_sync(read_coverage, request.text, transcript)
+                if pcm and score >= READ_MIN_COVERAGE:
                     return pcm
                 last = _RetryableReadError(
-                    f"{request.model} did not read the text as written (transcript similarity {score:.2f}, "
+                    f"{request.model} did not read the text as written (its transcript covers {score:.0%} of it, "
                     f"said: {_clip(transcript)!r})"
                 )
             logger.warning("OpenAI speech attempt %d/%d failed: %s", attempt, READ_ATTEMPTS, last)
@@ -310,6 +347,7 @@ __all__ = [
     "OpenAITTSProvider",
     "TTSVoice",
     "is_legacy_speech_model",
+    "read_coverage",
     "reader_instructions",
     "script_message",
 ]
