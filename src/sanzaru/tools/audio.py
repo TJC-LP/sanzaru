@@ -161,7 +161,8 @@ async def transcribe_audio(
 
     Args:
         input_file_name: Name of the input audio file to process
-        model: Transcription model (gpt-transcribe, gpt-4o-transcribe, gpt-4o-mini-transcribe, whisper-1)
+        model: Transcription model: gpt-transcribe (current), or gpt-4o-transcribe,
+            gpt-4o-mini-transcribe and whisper-1 (all three shut down 2027-02-26)
         response_format: Response format (text, json, verbose_json, srt, vtt)
         prompt: Optional prompt to guide the transcription
         timestamp_granularities: Optional timestamp granularities (word, segment)

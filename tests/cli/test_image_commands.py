@@ -54,7 +54,7 @@ def test_image_create_forwards_flags_and_previous_id(mocker):
             "create",
             "add neon rain",
             "--image-model",
-            "gpt-image-1.5",
+            "gpt-image-2.5-flare",
             "--size",
             "1536x1024",
             "--quality",
@@ -68,7 +68,7 @@ def test_image_create_forwards_flags_and_previous_id(mocker):
     config = create.call_args.kwargs["tool_config"]
     assert config == {
         "type": "image_generation",
-        "model": "gpt-image-1.5",
+        "model": "gpt-image-2.5-flare",
         "size": "1536x1024",
         "quality": "high",
     }

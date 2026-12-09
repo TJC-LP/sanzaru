@@ -41,10 +41,10 @@ async def test_generate_image_basic(mocker, tmp_reference_path):
     mocker.patch("sanzaru.tools.images_api.Image.open", return_value=mock_img)
 
     # Call function
-    result = await generate_image(prompt="test image", model="gpt-image-1.5")
+    result = await generate_image(prompt="test image", model="gpt-image-2.5-flare")
 
     # Assert results
-    assert result.model == "gpt-image-1.5"
+    assert result.model == "gpt-image-2.5-flare"
     assert result.size == (1024, 1024)
     assert result.format == "png"
     assert result.usage is None  # No usage in this test
@@ -52,7 +52,7 @@ async def test_generate_image_basic(mocker, tmp_reference_path):
     # Verify API call
     call_kwargs = mock_get_client.return_value.images.generate.call_args.kwargs
     assert call_kwargs["prompt"] == "test image"
-    assert call_kwargs["model"] == "gpt-image-1.5"
+    assert call_kwargs["model"] == "gpt-image-2.5-flare"
     assert call_kwargs["n"] == 1
 
 
@@ -101,7 +101,7 @@ async def test_generate_image_all_params(mocker, tmp_reference_path):
 
     result = await generate_image(
         prompt="detailed test image",
-        model="gpt-image-1.5",
+        model="gpt-image-2.5-flare",
         size="1536x1024",
         quality="high",
         background="transparent",
@@ -113,7 +113,7 @@ async def test_generate_image_all_params(mocker, tmp_reference_path):
     # Verify all params passed to API
     call_kwargs = mock_get_client.return_value.images.generate.call_args.kwargs
     assert call_kwargs["prompt"] == "detailed test image"
-    assert call_kwargs["model"] == "gpt-image-1.5"
+    assert call_kwargs["model"] == "gpt-image-2.5-flare"
     assert call_kwargs["size"] == "1536x1024"
     assert call_kwargs["quality"] == "high"
     assert call_kwargs["background"] == "transparent"
@@ -423,7 +423,10 @@ async def test_edit_image_with_mask(mocker, tmp_reference_path):
 
 @pytest.mark.integration
 async def test_edit_image_with_input_fidelity(mocker, tmp_reference_path):
-    """Test input_fidelity parameter is forwarded for gpt-image-1.5."""
+    """input_fidelity is forwarded for a model the capability table does not know (the API decides).
+
+    No current model honours it; gpt-image-1 and 1.5, which did, are shut down.
+    """
     input_file = tmp_reference_path / "face.png"
     Image.new("RGB", (100, 100)).save(input_file, "PNG")
 
@@ -446,13 +449,13 @@ async def test_edit_image_with_input_fidelity(mocker, tmp_reference_path):
     await edit_image(
         prompt="change hair color",
         input_images=["face.png"],
-        model="gpt-image-1.5",
+        model="gpt-image-9-nova",
         input_fidelity="high",
     )
 
     call_kwargs = mock_get_client.return_value.images.edit.call_args.kwargs
     assert call_kwargs["input_fidelity"] == "high"
-    assert call_kwargs["model"] == "gpt-image-1.5"
+    assert call_kwargs["model"] == "gpt-image-9-nova"
 
 
 @pytest.mark.integration

@@ -164,8 +164,8 @@ create_video(
 - Use `generate_image` (defaults to `model="gpt-image-2.6-flare"`) + `quality="high"` (or `"max"` on gpt-image-2.6)
 - Use `size="1536x1024"` for landscape detail, or `"3840x2160"` for 4K
 - Add style references: "photorealistic," "cinematic," "studio lighting"
-- Switch to `model="gpt-image-1.5"` only when you need a transparent background
+- For a transparent background, keep the default (gpt-image-2.6 or 2.5) and pass `background="transparent"` with png or webp output
 
 **For speed/cost:**
-- Use `kling-3.0-turbo` or Seedance at 480p, `gpt-image-1-mini`, `generate_image` (synchronous)
+- Use `kling-3.0-turbo` or Seedance at 480p, `generate_image` (synchronous) with `quality="low"`
 - Price first with `dry_run=true`; cap with `max_cost_usd`

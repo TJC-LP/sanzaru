@@ -235,7 +235,7 @@ sanzaru image create "add neon rain and a cityscape" --previous-id "$R1" -o ./ar
 ### `sanzaru audio` — synchronous audio ops (requires `sanzaru[audio]`)
 | Command | Purpose |
 |---------|---------|
-| `transcribe FILE...` | Transcription, `gpt-transcribe` by default; `--model scribe_v2` (ElevenLabs) adds word times with `--timestamps word`, `whisper-1` (deprecated) with `--format verbose_json --timestamps word\|segment`; `--enhance detailed\|storytelling\|professional\|analytical`, `--format`; multi-file fan-out; OpenAI files over 8 min are auto-windowed (`result.chunked`) |
+| `transcribe FILE...` | Transcription, `gpt-transcribe` by default; `--model scribe_v2` (ElevenLabs) adds word times with `--timestamps word`, `whisper-1` with `--format verbose_json --timestamps word\|segment` until it shuts down on 2027-02-26 (after that, `scribe_v2` is the only timing path, and OpenAI `srt`/`vtt`/`verbose_json` end too); `--enhance detailed\|storytelling\|professional\|analytical`, `--format`; multi-file fan-out; OpenAI files over 8 min are auto-windowed (`result.chunked`) |
 | `align FILE TEXT` | Word start and end times for audio whose text you know (ElevenLabs forced alignment); TEXT is inline, `@file` or `-`; inline audio tags are removed first; `-o` also writes the JSON |
 | `chat FILE` | Ask questions about audio content (`--prompt`, `--system`) |
 | `speak TEXT` | TTS (`--provider`, `--model`, `--voice`, `--instructions`, `--speed`, `--voice-settings`); long text auto-chunks; `-o FILE` without an extension gets `.mp3`; `--timestamps FILE` aligns the rendered file and writes its word times |

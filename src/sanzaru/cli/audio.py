@@ -53,12 +53,13 @@ _ELEVENLABS_MODELS = [
 ]
 _ELEVENLABS_DEFAULT = "eleven_v4"
 _PROVIDERS = ["openai", "elevenlabs"]
+# Every chat model after gpt-audio-1.5 shuts down 2027-01-20; every transcription
+# model except gpt-transcribe and scribe_v2 shuts down 2027-02-26.
 _AUDIO_CHAT_MODELS = [
     "gpt-audio-1.5",
     "gpt-audio",
     "gpt-audio-2025-08-28",
     "gpt-audio-mini",
-    "gpt-audio-mini-2025-10-06",
     "gpt-audio-mini-2025-12-15",
 ]
 _TRANSCRIBE_MODELS = ["gpt-transcribe", "gpt-4o-mini-transcribe", "gpt-4o-transcribe", "whisper-1", "scribe_v2"]
@@ -188,7 +189,8 @@ def audio() -> None:
     type=click.Choice(["text", "json", "verbose_json", "srt", "vtt"]),
     default="text",
     show_default=True,
-    help="gpt-transcribe and gpt-4o models support text/json only; whisper-1 (deprecated) adds srt/vtt/verbose_json.",
+    help="gpt-transcribe and gpt-4o models support text/json only; whisper-1 adds srt/vtt/verbose_json "
+    "until it shuts down on 2027-02-26, after which OpenAI offers none of them.",
 )
 @click.option("--prompt", default=None, help="Guidance prompt (mutually exclusive with --enhance).")
 @click.option("--enhance", type=click.Choice(_ENHANCEMENTS), default=None, help="Templated enhancement style.")
@@ -196,7 +198,8 @@ def audio() -> None:
     "--timestamps",
     type=click.Choice(["word", "segment"]),
     multiple=True,
-    help="whisper-1 (deprecated) + verbose_json, or scribe_v2 (word only); repeatable.",
+    help="scribe_v2 (word only), or whisper-1 + verbose_json until whisper-1 shuts down on 2027-02-26 "
+    "(scribe_v2 is then the only timing path); repeatable.",
 )
 @click.option("--concurrency", type=click.IntRange(1, 16), default=4, show_default=True)
 @run_async("audio.transcribe")
@@ -299,7 +302,7 @@ async def audio_transcribe(
     type=click.Choice(_AUDIO_CHAT_MODELS),
     default=_AUDIO_CHAT_MODELS[0],
     show_default=True,
-    help="Audio chat model.",
+    help="Audio chat model. Every one but gpt-audio-1.5 shuts down on 2027-01-20.",
 )
 @click.option("--system", "system_prompt", default=None, help="System prompt for context.")
 @click.option("--prompt", "user_prompt", default=None, help="Question/instructions about the audio.")

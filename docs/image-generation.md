@@ -45,8 +45,9 @@ Both accept `background="transparent"` (with `png` or `webp` output) and two qua
 
 ### When to pick another model
 - **gpt-image-2.5-flare / gpt-image-2.5-sunburst**: the previous generation, with the same parameters and token rates as 2.6. Pin one to keep output stable across the upgrade.
-- **gpt-image-2**: the previous flagship (~99% text accuracy). It does not support `background="transparent"` or `quality="xhigh"|"max"`, and it ignores `input_fidelity` (always high) — the wrappers raise or strip accordingly.
-- **gpt-image-1.5**: older, fixed sizes; still supports transparent output and is the only current model that honours `input_fidelity` (gpt-image-2.6 rejects the flag like gpt-image-2).
+- **gpt-image-2**: older flagship, **shuts down 2027-02-10** — still accepted until then, but don't pick it for new work. It does not support `background="transparent"` or `quality="xhigh"|"max"` — the wrappers raise before the request.
+
+gpt-image-1, gpt-image-1.5, gpt-image-1-mini, chatgpt-image-latest and dall-e-2/3 are shut down; the API rejects them. `input_fidelity` has no effect on any current model: gpt-image-2, 2.5 and 2.6 always process inputs at high fidelity and reject the flag, so sanzaru strips it.
 
 ### Basic Generation
 
@@ -126,7 +127,7 @@ wait_for([video.id], download=True)
 
 Use the Responses API when you need iterative refinement with `previous_response_id`. This creates a conversational workflow where each image builds on the previous.
 
-**Tip:** the image model defaults to gpt-image-2.6-flare; pin another with `tool_config={"type": "image_generation", "model": "gpt-image-2.6-sunburst"}` (or `"gpt-image-2"`). Transparent backgrounds work on the default.
+**Tip:** the image model defaults to gpt-image-2.6-flare; pin another with `tool_config={"type": "image_generation", "model": "gpt-image-2.6-sunburst"}` (or a gpt-image-2.5 variant). Transparent backgrounds work on the default.
 
 ## Basic Workflow
 
@@ -242,12 +243,12 @@ resp = create_image(
 ```
 
 **tool_config fields:**
-- **model**: `"gpt-image-2.6-flare"` / `"gpt-image-2.6-sunburst"` (defaults; transparent + xhigh/max), `"gpt-image-2"` (previous flagship), `"gpt-image-1.5"` (supports transparent), `"gpt-image-1"`, `"gpt-image-1-mini"`
-- **size**: `"auto"`, `"1024x1024"`, `"1024x1536"`, `"1536x1024"`, plus `"2048x2048"`/`"3840x2160"` and any valid resolution on gpt-image-2
-- **quality**: `"auto"`, `"low"`, `"medium"`, `"high"`
+- **model**: `"gpt-image-2.6-flare"` / `"gpt-image-2.6-sunburst"` (defaults; transparent + xhigh/max), `"gpt-image-2.5-flare"` / `"gpt-image-2.5-sunburst"` (previous generation, same capabilities), `"gpt-image-2"` (shuts down 2027-02-10; no transparent output)
+- **size**: `"auto"`, `"1024x1024"`, `"1024x1536"`, `"1536x1024"`, plus `"2048x2048"`/`"3840x2160"` and any valid resolution on gpt-image-2.6, 2.5 and 2
+- **quality**: `"auto"`, `"low"`, `"medium"`, `"high"`; `"xhigh"` and `"max"` on gpt-image-2.6 and 2.5
 - **output_format**: `"png"`, `"jpeg"`, `"webp"`
-- **background**: `"auto"`, `"transparent"` (gpt-image-1/1.5 only), `"opaque"`
-- **input_fidelity**: `"high"`, `"low"` (gpt-image-1/1.5 only — gpt-image-2, 2.5 and 2.6 are always high)
+- **background**: `"auto"`, `"transparent"` (gpt-image-2.6 and 2.5, png or webp), `"opaque"`
+- **input_fidelity**: no effect on any current model (gpt-image-2, 2.5 and 2.6 are always high fidelity, so it is stripped)
 - **moderation**: `"auto"` (default), `"low"` (more permissive)
 - **action**: `"auto"` (default), `"generate"` (force new image), `"edit"` (force edit of in-context image)
 - **partial_images**: `0`-`3` — stream partial images during generation
@@ -413,11 +414,7 @@ download_image(resp3.id, filename="perfume_luxury.png")
 # Add logo to shirt
 resp = create_image(
     prompt="place the logo on the chest area of the shirt",
-    input_images=["company_shirt.jpg", "company_logo.png"],
-    tool_config=ImageGeneration(
-        type="image_generation",
-        input_fidelity="high"  # Preserve quality
-    )
+    input_images=["company_shirt.jpg", "company_logo.png"],  # inputs are always high fidelity
 )
 
 get_image_status(resp.id)  # wait
@@ -471,8 +468,7 @@ create_image(prompt="...", tool_config=config)
 ```python
 config = ImageGeneration(
     type="image_generation",
-    model="gpt-image-1-mini",  # Faster model
-    quality="medium"
+    quality="low"  # Fastest; the default model handles drafts
 )
 create_image(prompt="...", tool_config=config)
 ```

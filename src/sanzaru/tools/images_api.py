@@ -168,9 +168,9 @@ async def edit_image(
         quality: Generation quality. Default: "auto"; "xhigh" and "max" are gpt-image-2.6 and 2.5 only
         background: Background type. Default: "auto" (transparent unsupported on gpt-image-2)
         output_format: Output format. Default: "png"
-        input_fidelity: Control fidelity to input images. Honoured by gpt-image-1.5
-            and gpt-image-1; stripped for gpt-image-2, 2.5 and 2.6 (always high,
-            the API rejects the flag).
+        input_fidelity: No effect on any current model. gpt-image-2, 2.5 and 2.6
+            always use high fidelity and the API rejects the flag, so it is
+            stripped; it is still forwarded for a model image_models.py does not know.
         filename: Custom output filename (optional, auto-generated if not provided)
 
     Returns:
@@ -250,7 +250,8 @@ async def edit_image(
         edit_kwargs["mask"] = mask_file
     if input_fidelity:
         # gpt-image-2, 2.5 and 2.6 always process inputs at high fidelity and
-        # reject the flag; gpt-image-1/1.5 honour it (image_models.py is the table).
+        # reject the flag; only a model the table does not know gets it forwarded
+        # (image_models.py is the table).
         if honors_input_fidelity(model):
             edit_kwargs["input_fidelity"] = input_fidelity
         else:

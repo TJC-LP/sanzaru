@@ -14,12 +14,15 @@ from openai.types.audio.speech_model import SpeechModel
 SupportedChatWithAudioFormat = Literal["mp3", "wav"]
 # Every gpt-4o-*-audio-preview model, dated snapshots included, answers 404 on
 # /v1/models as of 2026-09-28; these are the audio chat models still served.
+# gpt-audio-mini-2025-10-06 shut down on 2026-07-23 and was removed. Every id
+# after gpt-audio-1.5 shuts down on 2027-01-20 (OpenAI deprecations page, and
+# the shutdown_date GET /v1/models reports): kept working until then, but no
+# longer recommended.
 AudioChatModel = Literal[
     "gpt-audio-1.5",
     "gpt-audio",
     "gpt-audio-2025-08-28",
     "gpt-audio-mini",
-    "gpt-audio-mini-2025-10-06",
     "gpt-audio-mini-2025-12-15",
 ]
 DEFAULT_AUDIO_CHAT_MODEL: AudioChatModel = "gpt-audio-1.5"
@@ -123,6 +126,10 @@ OPENAI_SPEED_RANGE = (0.25, 4.0)
 PODCAST_TARGET_FRAME_RATE = 44100
 
 # Model Lists (for file support detection)
+# Every id after gpt-transcribe shuts down on 2027-02-26. whisper-1 is the one
+# whose loss changes behaviour: it is OpenAI's only transcription model with
+# timestamps and srt/vtt/verbose_json output, so after that date timing comes
+# only from ElevenLabs scribe_v2 (`audio/timing.py`).
 TRANSCRIPTION_MODELS: list[AudioModel] = [
     "gpt-transcribe",
     "whisper-1",
@@ -136,7 +143,6 @@ AUDIO_CHAT_MODELS: list[AudioChatModel] = [
     "gpt-audio",
     "gpt-audio-2025-08-28",
     "gpt-audio-mini",
-    "gpt-audio-mini-2025-10-06",
     "gpt-audio-mini-2025-12-15",
 ]
 

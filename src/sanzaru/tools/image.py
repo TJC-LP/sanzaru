@@ -121,13 +121,13 @@ async def create_image(
     Example tool_config:
         {
             "type": "image_generation",
-            "model": "gpt-image-2.6-flare",  # default when omitted (also: gpt-image-2.6-sunburst, gpt-image-2.5-*, gpt-image-2, ...)
+            "model": "gpt-image-2.6-flare",  # default when omitted (also: gpt-image-2.6-sunburst, gpt-image-2.5-*; gpt-image-2 until 2027-02-10)
             "size": "1024x1024",
             "quality": "high",
             "moderation": "low",  # or "auto"
             "output_format": "png",
         }
-        # gpt-image-2.6 / 2.5 / 1.5: "background": "transparent"; gpt-image-1.5 / 1 only: "input_fidelity": "high"/"low"
+        # gpt-image-2.6 / 2.5: "background": "transparent". "input_fidelity" has no effect on any current model.
     """
     # A body field here, not a path segment, so nothing about the request shape
     # is at stake — but a caller-minted resource id fails the same way at every

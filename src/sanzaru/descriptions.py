@@ -230,12 +230,10 @@ _IMAGE_MODELS_SUMMARY = """**Image generation models:**
   (no input_fidelity knob).
 - gpt-image-2.5-flare / gpt-image-2.5-sunburst: Previous generation, same
   capabilities and token rates as 2.6.
-- gpt-image-2: Previous flagship — ~99% text accuracy, any valid resolution.
-  Always processes inputs at high fidelity (no input_fidelity knob).
-  Does not support transparent backgrounds or xhigh/max.
-- gpt-image-1.5: Older gen — transparent backgrounds and input_fidelity, fixed sizes.
-- gpt-image-1: High quality (legacy).
-- gpt-image-1-mini: Fast, cost-effective drafts."""
+- gpt-image-2: Older flagship, shuts down 2027-02-10 — prefer 2.6. Any valid
+  resolution, always high input fidelity, no transparent backgrounds or xhigh/max.
+gpt-image-1, gpt-image-1.5, gpt-image-1-mini and dall-e-* are shut down; the
+API rejects them. For a fast, cheap draft use the default with quality "low"."""
 
 _IMAGE_SIZE_GUIDANCE = """**Sizes (gpt-image-2.6, gpt-image-2.5 and gpt-image-2):**
 Recommended (reliable results): "1024x1024", "1024x1536" / "1536x1024"
@@ -309,8 +307,9 @@ Parameters:
   (raises on other models)
 - moderation: "auto" (default) or "low"
 - background: "auto", "opaque", or "transparent" (transparent NOT supported on gpt-image-2 — raises;
-  gpt-image-2.6, 2.5 and gpt-image-1.5 support it with png/webp output)
-- input_fidelity: "high" or "low" (gpt-image-1.5 / gpt-image-1 only — stripped for gpt-image-2, 2.5 and 2.6, which are always high)
+  gpt-image-2.6 and 2.5 support it with png/webp output)
+- input_fidelity: no effect on any current model — gpt-image-2, 2.5 and 2.6 always use high fidelity,
+  so sanzaru strips it. Accepted only so existing calls keep working.
 - output_format: "png", "jpeg", or "webp"
 - action: "auto" (default), "generate", or "edit" — force a mode when an image is in context
 - partial_images: 0-3 — stream partial images during generation
@@ -329,8 +328,8 @@ Precision edit with gpt-image-2.6-sunburst (inputs are always high fidelity):
 Transparent PNG (default model supports it):
   tool_config={"type": "image_generation", "background": "transparent", "output_format": "png"}
 
-Fast draft with mini model:
-  tool_config={"type": "image_generation", "model": "gpt-image-1-mini", "quality": "low"}
+Fast draft:
+  tool_config={"type": "image_generation", "quality": "low"}
 
 Lower content moderation:
   tool_config={"type": "image_generation", "moderation": "low"}
@@ -349,18 +348,14 @@ Workflows:
 3. Multi-image composition:
    create_image("gift basket with all these items", input_images=["lotion.png", "soap.png", "bomb.jpg"])
 
-4. High-fidelity logo placement:
-   create_image(
-       "add logo to woman's shirt",
-       input_images=["woman.jpg", "logo.png"],
-       tool_config={"type": "image_generation", "input_fidelity": "high"}
-   )
+4. Logo placement (inputs are always processed at high fidelity):
+   create_image("add logo to woman's shirt", input_images=["woman.jpg", "logo.png"])
 
 5. Masked inpainting:
    create_image("add flamingo", input_images=["pool.png"], mask_filename="pool_mask.png")
 
-6. Fast generation with mini model:
-   create_image("quick sketch of a cat", tool_config={"type": "image_generation", "model": "gpt-image-1-mini"})
+6. Fast draft:
+   create_image("quick sketch of a cat", tool_config={"type": "image_generation", "quality": "low"})
 
 7. Iterative refinement:
    resp1 = create_image("a cyberpunk character")
@@ -409,16 +404,15 @@ image. create_image starts a background job instead: use it for several images a
 
 Parameters:
 - prompt: Text description of the image (required, max 32k chars)
-- model: Image model to use. Default: "gpt-image-2.6-flare". Also accepts legacy
-  "dall-e-3" and "dall-e-2". See model summary below.
+- model: Image model to use. Default: "gpt-image-2.6-flare". See model summary below.
 - size: Image dimensions. Default: "auto". See size guidance below.
 - quality: Generation quality. Default: "auto"
   * "auto", "low", "medium", "high" on every GPT image model
   * "xhigh", "max" on gpt-image-2.6 and 2.5 only (raises on other models)
 - background: Background type. Default: "auto"
   * "auto", "transparent", "opaque"
-  * NOTE: gpt-image-2 does NOT support transparent (raises); gpt-image-2.6, 2.5
-    and gpt-image-1.5 do, with png or webp output
+  * NOTE: gpt-image-2 does NOT support transparent (raises); gpt-image-2.6 and 2.5
+    do, with png or webp output
 - output_format: Output format. Default: "png"
   * "png", "jpeg", "webp"
 - moderation: Content moderation. Default: "auto"
@@ -465,10 +459,9 @@ Parameters:
 - quality: Generation quality. Default: "auto"; "xhigh"/"max" on gpt-image-2.6 and 2.5 only
 - background: Background type. Default: "auto" (transparent unsupported on gpt-image-2)
 - output_format: Output format. Default: "png"
-- input_fidelity: Control fidelity to input (gpt-image-1.5 / gpt-image-1 only).
-  Silently ignored for gpt-image-2, 2.5 and 2.6 (always high; the API rejects the flag).
-  * "high" - better face/style preservation
-  * "low" - more creative freedom
+- input_fidelity: No effect on any current model. gpt-image-2, 2.5 and 2.6 always
+  process inputs at high fidelity and the API rejects the flag, so it is stripped.
+  Accepted only so existing calls keep working.
 - filename: Custom output filename (optional)
 
 """
@@ -490,9 +483,8 @@ Example workflows:
 3. Inpainting with mask:
    edit_image("add flamingo", input_images=["pool.png"], mask_filename="pool_mask.png")
 
-4. High-fidelity face edit on gpt-image-1.5:
-   edit_image("change hair color to red", input_images=["portrait.jpg"],
-              model="gpt-image-1.5", input_fidelity="high")"""
+4. Face-preserving edit (inputs are always high fidelity):
+   edit_image("change hair color to red", input_images=["portrait.jpg"])"""
 )
 
 
@@ -601,15 +593,17 @@ Example workflow:
 2. compress_audio("huge_recording.wav", max_mb=25) -> "huge_recording_compressed.wav"
 3. transcribe_audio("huge_recording_compressed.wav")"""
 
-TRANSCRIBE_AUDIO = """Transcribe audio using OpenAI Whisper or GPT-4o transcription models.
+TRANSCRIBE_AUDIO = """Transcribe audio using OpenAI's transcription models.
 
 Standard transcription tool for converting speech to text with high accuracy.
 Supports multiple models, response formats, and advanced features like timestamps.
 
 Model recommendations:
 - gpt-transcribe: RECOMMENDED - OpenAI's current transcription model (DEFAULT)
-- gpt-4o-transcribe / gpt-4o-mini-transcribe: older GPT-4o models
-- whisper-1: deprecated (shuts down 2027-02-26); the only model with word or segment timestamps
+- gpt-4o-transcribe / gpt-4o-mini-transcribe: older GPT-4o models, shut down 2027-02-26
+- whisper-1: shuts down 2027-02-26; until then the only model with word or segment timestamps
+  and srt / vtt / verbose_json output. After that date OpenAI offers none of these; word
+  timings come only from ElevenLabs scribe_v2 (`sanzaru audio transcribe --model scribe_v2`).
 
 Supported formats: flac, mp3, mp4, mpeg, mpga, m4a, ogg, wav, webm
 
@@ -626,9 +620,10 @@ Parameters:
 - response_format: Output format. Default: "text"
   * "text": Plain text transcription
   * "json": JSON with text
-  * "verbose_json": JSON with text, language, duration, timestamps
-  * "srt": SubRip subtitle format
-  * "vtt": WebVTT subtitle format
+  * "verbose_json": JSON with text, language, duration, timestamps (whisper-1 only)
+  * "srt": SubRip subtitle format (whisper-1 only)
+  * "vtt": WebVTT subtitle format (whisper-1 only)
+  The last three end when whisper-1 shuts down on 2027-02-26.
 - prompt: Optional hint to guide transcription (speaker names, context, jargon, etc.)
 - timestamp_granularities: Optional list - ["word"] for word-level, ["segment"] for sentence-level, or both
 
@@ -645,11 +640,12 @@ Example workflows:
 2. With speaker context:
    transcribe_audio("interview.wav", prompt="Speakers: Alice (interviewer), Bob (CEO)")
 
-3. Generate subtitles:
-   transcribe_audio("video.mp3", response_format="srt")
+3. Generate subtitles (whisper-1, until 2027-02-26):
+   transcribe_audio("video.mp3", model="whisper-1", response_format="srt")
 
-4. Word-level timestamps:
-   transcribe_audio("speech.wav", response_format="verbose_json", timestamp_granularities=["word"])"""
+4. Word-level timestamps (whisper-1, until 2027-02-26):
+   transcribe_audio("speech.wav", model="whisper-1", response_format="verbose_json",
+                    timestamp_granularities=["word"])"""
 
 CHAT_WITH_AUDIO = """Interactive audio analysis using OpenAI's audio understanding models.
 
@@ -661,8 +657,7 @@ Supported formats: mp3, wav only (use convert_audio for other formats)
 
 Model recommendations:
 - gpt-audio-1.5: RECOMMENDED - Best audio understanding (DEFAULT)
-- gpt-audio: previous generation
-- gpt-audio-mini: faster and cheaper, with shallower analysis
+- gpt-audio, gpt-audio-mini and their dated snapshots: older models, shut down 2027-01-20
 
 Parameters:
 - input_file_name: Name of the audio file to analyze (required)
