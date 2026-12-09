@@ -115,7 +115,7 @@ def podcast() -> None:
 @click.option(
     "--model",
     default=None,
-    help=f"openai: {', '.join(_TTS_MODELS)} [default: gpt-4o-mini-tts]  |  "
+    help=f"openai: {', '.join(_TTS_MODELS)} [default: {_TTS_MODELS[0]}]  |  "
     f"elevenlabs: {', '.join(_ELEVENLABS_MODELS)} [default: {_ELEVENLABS_DEFAULT}]",
 )
 @click.option(
@@ -215,8 +215,6 @@ async def podcast_generate(
         from ..tools import podcast as podcast_tools
     except ImportError as exc:
         raise CLIError("config", f"{_AUDIO_DEP_MESSAGE} ({exc})", exit_code=EXIT_CONFIG) from exc
-    from openai.types.audio.speech_model import SpeechModel
-
     from ..audio.constants import TTSProviderName
     from ..tools.podcast import PodcastScript
 
@@ -253,7 +251,7 @@ async def podcast_generate(
     started = time.monotonic()
     result = await podcast_tools.generate_podcast(
         cast(PodcastScript, parsed),
-        model=cast(SpeechModel, resolved_model),
+        model=resolved_model,
         provider=cast(TTSProviderName, provider),
         # Write under the requested name from the start, the way `simulate`
         # does. Renaming afterwards left `result.output_file` reporting the

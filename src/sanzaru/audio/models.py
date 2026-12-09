@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import Any, Literal
 
 from openai.types import AudioModel, AudioResponseFormat
-from openai.types.audio.speech_model import SpeechModel
 from pydantic import BaseModel, Field
 
 from .constants import (
@@ -20,6 +19,7 @@ from .constants import (
     ENHANCEMENT_PROMPTS,
     AudioChatModel,
     EnhancementType,
+    OpenAITTSModel,
     SortBy,
     SupportedChatWithAudioFormat,
     TTSVoice,
@@ -201,8 +201,9 @@ class CreateClaudecastInputParams(BaseModel):
     output_file_path: Path | None = Field(
         default=None, description="Output file path (defaults to speech.mp3 in current directory)"
     )
-    model: SpeechModel = Field(
-        default="gpt-4o-mini-tts", description="TTS model to use. gpt-4o-mini-tts is always preferred."
+    model: OpenAITTSModel = Field(
+        default="gpt-realtime-2.1-mini",
+        description="TTS model, read through the Realtime API. gpt-realtime-2.1-mini is the default.",
     )
     voice: TTSVoice = Field(
         default="alloy",
@@ -214,8 +215,8 @@ class CreateClaudecastInputParams(BaseModel):
     )
     speed: float = Field(
         default=1.0,
-        gt=0.25,
-        lt=4.0,
+        ge=0.25,
+        le=1.5,
         description="Speed of the speech conversion. Use if the user prompts slow or fast speech.",
     )
 

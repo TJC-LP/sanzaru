@@ -736,12 +736,16 @@ Handles texts of any length by automatically splitting into chunks at natural bo
 and concatenating the audio seamlessly (the per-request limit is provider-specific).
 
 Providers:
-- openai (DEFAULT): named voices, `instructions` style control, speed 0.25-4.0
+- openai (DEFAULT): named voices, `instructions` style control, speed 0.25-1.5. Read aloud by
+  gpt-realtime-2.1-mini on the Realtime API (OpenAI shut down its speech-endpoint models,
+  gpt-4o-mini-tts and tts-1, on 2027-01-06)
 - elevenlabs: voice library + `voice_settings` tuning, speed 0.7-1.2, needs ELEVENLABS_API_KEY
   and the [elevenlabs] extra
 
 Model recommendation:
-- gpt-4o-mini-tts: RECOMMENDED for openai - High quality, fast, cost-effective (DEFAULT)
+- gpt-realtime-2.1-mini: RECOMMENDED for openai (DEFAULT) - about $0.025 per minute of audio
+- gpt-realtime-2.1: the larger Realtime model, several times the price
+- gpt-4o-mini-tts / tts-1 / tts-1-hd: retired; still accepted and mapped to gpt-realtime-2.1-mini
 - eleven_v4: RECOMMENDED for elevenlabs (DEFAULT) - most expressive, 90+ languages, inline
   audio tags that can be stacked ("[whispers] [nervously] ..."); ignores speed, so any speed
   other than 1.0 is refused
@@ -752,29 +756,30 @@ Model recommendation:
 - eleven_flash_v2_5 / eleven_turbo_v2_5: lowest latency and cost
 
 Available voices (OpenAI — each with distinct characteristics):
-- alloy: Neutral, balanced (good default)
+- marin, cedar: OpenAI's recommendation for best quality
+- alloy: Neutral, balanced (the default)
 - ash: Authoritative, confident
 - ballad: Warm, expressive
 - coral: Bright, energetic
 - echo: Deep, resonant
-- fable: Storytelling, engaging
-- nova: Youthful, friendly
-- onyx: Professional, clear
 - sage: Calm, soothing
 - shimmer: Smooth, polished
+- verse: Versatile, expressive
+fable, nova and onyx were speech-endpoint voices the Realtime API does not serve; they are
+still accepted and map to ballad, marin and cedar.
 
 ElevenLabs voices are opaque voice ids from your own voice library (e.g. "21m00Tcm4TlvDq8ikWAM"),
 not names from the list above.
 
 Parameters:
 - text_prompt: Text to convert to speech (required, any length)
-- model: TTS model. Default: "gpt-4o-mini-tts" (openai) / "eleven_v4" (elevenlabs)
+- model: TTS model. Default: "gpt-realtime-2.1-mini" (openai) / "eleven_v4" (elevenlabs)
 - voice: OpenAI voice name, or an ElevenLabs voice id. Default: "alloy" (openai); elevenlabs has
   no default and requires an explicit voice id
 - instructions: Optional style guidance (e.g., "Speak slowly and clearly", "Use British accent", "Sound excited").
   OPENAI ONLY — ElevenLabs ignores it. For expressive ElevenLabs delivery, put inline audio tags
   in the text itself with eleven_v4: "[whispers] this is the secret. [laughs] Got you."
-- speed: Speech speed. openai: 0.25 (very slow) to 4.0 (very fast). elevenlabs: 0.7-1.2, and
+- speed: Speech speed. openai: 0.25 (very slow) to 1.5 (fast). elevenlabs: 0.7-1.2, and
   the v3/v4 models reject any value other than 1.0 (the API would accept it and read at normal
   pace). Default: 1.0
 - output_filename: Optional custom filename (defaults to "speech_<timestamp>.mp3"). Must carry an audio
@@ -792,10 +797,10 @@ Example workflows:
    create_audio("Hello, welcome to our service!")
 
 2. Custom voice and style:
-   create_audio("Important announcement", voice="onyx", instructions="Speak slowly and authoritatively")
+   create_audio("Important announcement", voice="cedar", instructions="Speak slowly and authoritatively")
 
 3. Fast narration:
-   create_audio("Quick update", voice="nova", speed=1.3)
+   create_audio("Quick update", voice="marin", speed=1.3)
 
 4. Long-form content:
    create_audio("An entire blog post with thousands of words...")  # Automatically chunks
@@ -859,11 +864,11 @@ one edit cycle rather than one per field.
   "speakers": [                      // 1-4 speaker definitions (required)
     {
       "name": string,                // Display name, e.g. "Alex" (required)
-      "voice": string,               // openai: alloy|ash|ballad|coral|echo|fable|nova|onyx|sage|shimmer
+      "voice": string,               // openai: marin|cedar|alloy|ash|ballad|coral|echo|sage|shimmer|verse
                                      // elevenlabs: a voice id from your library (required, no default)
       "id": string,                  // Referenced in segments (optional; defaults to "name", so
                                      // segments may just say the name). Must be unique.
-      "speed": number,               // Optional, default 1.0. openai 0.25-4.0; elevenlabs 0.7-1.2;
+      "speed": number,               // Optional, default 1.0. openai 0.25-1.5; elevenlabs 0.7-1.2;
                                      // the v3/v4 models reject any value but 1.0 — omit it there
       "instructions": string,        // Style directives (e.g. "Speak confidently and clearly").
                                      // Optional, and OPENAI ONLY — ignored by elevenlabs speakers;
@@ -949,19 +954,19 @@ character budget; "dialogue" for natural conversation on a script you are
 confident in.
 
 **Voice guide (OpenAI):**
+- marin, cedar: OpenAI's best-quality voices — good for hosts
 - ash: Authoritative, confident — good for hosts and anchors
-- nova: Youthful, friendly — good for co-hosts and guests
-- onyx: Deep, professional — good for narrators
 - alloy: Neutral, balanced — good all-rounder
 - coral: Bright, energetic — good for enthusiastic co-hosts
-- fable: Warm, storytelling — good for narrative segments
+- ballad: Warm, expressive — good for narrative segments
 - shimmer: Smooth, polished — good for intros and sign-offs
+(fable, nova and onyx are retired; they still work and map to ballad, marin and cedar.)
 
 **Recommended voice pairings:**
-- News/analysis: ash (host) + nova (co-host)
-- Technical deep-dive: onyx (host) + coral (co-host)
-- Narrative/documentary: fable (narrator) + alloy (interview subject)
-- Debate: ash (moderator) + shimmer (guest A) + nova (guest B)
+- News/analysis: marin (host) + ash (co-host)
+- Technical deep-dive: cedar (host) + coral (co-host)
+- Narrative/documentary: ballad (narrator) + alloy (interview subject)
+- Debate: ash (moderator) + shimmer (guest A) + marin (guest B)
 
 **ElevenLabs premade voices** (ids are the same on every account):
 - George JBFqnCBsd6RMkjVDRZzb: warm British storyteller — hosts, narrators
@@ -977,7 +982,7 @@ A 10-minute podcast needs ~1500 words of content.
 
 **Parameters:**
 - script: PodcastScript object (required)
-- model: Default model for OpenAI speakers. Default: "gpt-4o-mini-tts". ElevenLabs speakers
+- model: Default model for OpenAI speakers. Default: "gpt-realtime-2.1-mini". ElevenLabs speakers
   fall back to "eleven_v4" unless they set their own "model".
 - provider: Episode-wide default provider, overridden by config.provider and speaker.provider.
   Default: "openai"
@@ -1013,7 +1018,7 @@ A 10-minute podcast needs ~1500 words of content.
   "title": "tech_talk_ep1",
   "speakers": [
     {"id": "host", "name": "Alex", "voice": "ash", "speed": 1.0, "instructions": "Confident host"},
-    {"id": "cohost", "name": "Sam", "voice": "nova", "speed": 1.05, "instructions": "Curious co-host"}
+    {"id": "cohost", "name": "Sam", "voice": "marin", "speed": 1.05, "instructions": "Curious co-host"}
   ],
   "segments": [
     {"speaker": "host", "text": "Welcome to Tech Talk. Today we are discussing functional programming."},

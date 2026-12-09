@@ -23,6 +23,17 @@ def test_elevenlabs_default_matches_the_constants():
 @pytest.mark.unit
 def test_openai_tts_models_match_the_constants():
     assert cli_audio._TTS_MODELS == constants.OPENAI_TTS_MODELS
+    assert cli_audio._TTS_MODELS[0] == constants.DEFAULT_OPENAI_TTS_MODEL
+
+
+@pytest.mark.unit
+def test_openai_voices_and_retired_names_match_the_constants():
+    """#112 changed both sets; the retired names must stay accepted at the CLI."""
+    from typing import get_args
+
+    assert list(get_args(constants.TTSVoice)) == cli_audio._VOICES
+    assert sorted(cli_audio._LEGACY_VOICES) == sorted(constants.LEGACY_OPENAI_VOICES)
+    assert list(get_args(constants.LegacyOpenAITTSModel)) == cli_audio._LEGACY_TTS_MODELS
 
 
 @pytest.mark.unit

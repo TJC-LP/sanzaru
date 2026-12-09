@@ -300,7 +300,7 @@ analysis = chat_with_audio(
 generate_podcast(script={
     "title": "AI Weekly",
     "speakers": [
-        {"id": "host", "name": "Alex", "voice": "nova"},
+        {"id": "host", "name": "Alex", "voice": "marin"},
         {"id": "guest", "name": "Sam", "voice": "echo"}
     ],
     "segments": [

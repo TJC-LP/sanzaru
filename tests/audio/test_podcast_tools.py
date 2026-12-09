@@ -4,6 +4,7 @@ import copy
 import re
 
 import pytest
+from conftest import patch_openai_chunks
 
 from sanzaru.tools.podcast import (
     PodcastResult,
@@ -185,28 +186,38 @@ class TestValidateScript:
             _validate_script(minimal_script)
 
     def test_speaker_speed_out_of_range_raises(self, minimal_script):
-        """Speaker speed outside 0.25–4.0 raises ValueError."""
+        """Speaker speed outside 0.25–1.5 raises ValueError."""
         minimal_script["speakers"][0]["speed"] = 5.0
-        with pytest.raises(ValueError, match="speed must be between 0.25 and 4.0"):
+        with pytest.raises(ValueError, match="speed must be between 0.25 and 1.5"):
+            _validate_script(minimal_script)
+
+    def test_a_speed_the_speech_endpoint_took_is_refused_not_clamped(self, minimal_script):
+        """2.0 was legal on /v1/audio/speech; Realtime stops at 1.5 (#112).
+
+        Refused before any render rather than clamped, so a saved script never
+        quietly comes back slower than it asked for.
+        """
+        minimal_script["speakers"][0]["speed"] = 2.0
+        with pytest.raises(ValueError, match="speed must be between 0.25 and 1.5"):
             _validate_script(minimal_script)
 
     def test_speaker_speed_too_low_raises(self, minimal_script):
         """Speaker speed below 0.25 raises ValueError."""
         minimal_script["speakers"][0]["speed"] = 0.1
-        with pytest.raises(ValueError, match="speed must be between 0.25 and 4.0"):
+        with pytest.raises(ValueError, match="speed must be between 0.25 and 1.5"):
             _validate_script(minimal_script)
 
     def test_segment_speed_override_out_of_range_raises(self, minimal_script):
-        """Segment speed_override outside 0.25–4.0 raises ValueError."""
+        """Segment speed_override outside 0.25–1.5 raises ValueError."""
         minimal_script["segments"][0]["speed_override"] = 0.1
-        with pytest.raises(ValueError, match="speed_override must be between 0.25 and 4.0"):
+        with pytest.raises(ValueError, match="speed_override must be between 0.25 and 1.5"):
             _validate_script(minimal_script)
 
     def test_speed_at_boundaries_valid(self, minimal_script):
-        """Speed values at exactly 0.25 and 4.0 pass validation."""
+        """Speed values at exactly 0.25 and 1.5 pass validation."""
         minimal_script["speakers"][0]["speed"] = 0.25
         _validate_script(minimal_script)
-        minimal_script["speakers"][0]["speed"] = 4.0
+        minimal_script["speakers"][0]["speed"] = 1.5
         _validate_script(minimal_script)
 
 
@@ -780,7 +791,7 @@ async def test_generate_podcast_happy_path(mocker, tmp_audio_path):
     mock_client = mocker.MagicMock()
     mock_client.audio.speech.create = mocker.AsyncMock(return_value=mock_response)
     # TTS now routes through the provider layer, which resolves the client there.
-    mocker.patch("sanzaru.audio.providers.openai_provider.get_client", return_value=mock_client)
+    patch_openai_chunks(mocker, mock_client.audio.speech.create)
 
     # Stub _stitch_audio so pydub/ffmpeg is never invoked
     fake_stitched = b"FAKE_STITCHED_OUTPUT"
@@ -849,7 +860,7 @@ async def test_a_bad_speaker_type_costs_nothing(mocker, tmp_audio_path):
     mock_response.content = b"FAKE"
     mock_client = mocker.MagicMock()
     mock_client.audio.speech.create = mocker.AsyncMock(return_value=mock_response)
-    mocker.patch("sanzaru.audio.providers.openai_provider.get_client", return_value=mock_client)
+    patch_openai_chunks(mocker, mock_client.audio.speech.create)
     stitch = mocker.patch("sanzaru.tools.podcast._stitch_audio", return_value=b"STITCHED")
     mocker.patch(
         "sanzaru.infrastructure.file_system.get_storage",
@@ -885,7 +896,7 @@ async def test_generate_podcast_honors_an_explicit_filename(mocker, tmp_audio_pa
     mock_response.content = b"FAKE"
     mock_client = mocker.MagicMock()
     mock_client.audio.speech.create = mocker.AsyncMock(return_value=mock_response)
-    mocker.patch("sanzaru.audio.providers.openai_provider.get_client", return_value=mock_client)
+    patch_openai_chunks(mocker, mock_client.audio.speech.create)
     mocker.patch("sanzaru.tools.podcast._stitch_audio", return_value=b"STITCHED")
     storage = LocalStorageBackend(path_overrides={"audio": tmp_audio_path})
     mocker.patch("sanzaru.infrastructure.file_system.get_storage", return_value=storage)
@@ -919,7 +930,7 @@ async def test_generate_podcast_rejects_a_bad_filename_before_spending(bad, mock
 
     mock_client = mocker.MagicMock()
     mock_client.audio.speech.create = mocker.AsyncMock()
-    mocker.patch("sanzaru.audio.providers.openai_provider.get_client", return_value=mock_client)
+    patch_openai_chunks(mocker, mock_client.audio.speech.create)
     stitch = mocker.patch("sanzaru.tools.podcast._stitch_audio", return_value=b"STITCHED")
     storage = LocalStorageBackend(path_overrides={"audio": tmp_audio_path})
     mocker.patch("sanzaru.infrastructure.file_system.get_storage", return_value=storage)
@@ -953,7 +964,7 @@ async def test_generate_podcast_treats_an_empty_filename_as_absent(mocker, tmp_a
     mock_response.content = b"FAKE"
     mock_client = mocker.MagicMock()
     mock_client.audio.speech.create = mocker.AsyncMock(return_value=mock_response)
-    mocker.patch("sanzaru.audio.providers.openai_provider.get_client", return_value=mock_client)
+    patch_openai_chunks(mocker, mock_client.audio.speech.create)
     mocker.patch("sanzaru.tools.podcast._stitch_audio", return_value=b"STITCHED")
     storage = LocalStorageBackend(path_overrides={"audio": tmp_audio_path})
     mocker.patch("sanzaru.infrastructure.file_system.get_storage", return_value=storage)
@@ -984,7 +995,7 @@ async def test_generate_podcast_warns_when_filename_suffix_contradicts_format(mo
     mock_response.content = b"FAKE"
     mock_client = mocker.MagicMock()
     mock_client.audio.speech.create = mocker.AsyncMock(return_value=mock_response)
-    mocker.patch("sanzaru.audio.providers.openai_provider.get_client", return_value=mock_client)
+    patch_openai_chunks(mocker, mock_client.audio.speech.create)
     mocker.patch("sanzaru.tools.podcast._stitch_audio", return_value=b"STITCHED")
     storage = LocalStorageBackend(path_overrides={"audio": tmp_audio_path})
     mocker.patch("sanzaru.infrastructure.file_system.get_storage", return_value=storage)
@@ -1016,7 +1027,7 @@ async def test_generate_podcast_single_speaker_transcript(mocker, tmp_audio_path
     mock_client = mocker.MagicMock()
     mock_client.audio.speech.create = mocker.AsyncMock(return_value=mock_response)
     # TTS now routes through the provider layer, which resolves the client there.
-    mocker.patch("sanzaru.audio.providers.openai_provider.get_client", return_value=mock_client)
+    patch_openai_chunks(mocker, mock_client.audio.speech.create)
     mocker.patch("sanzaru.tools.podcast._stitch_audio", return_value=b"STITCHED")
 
     storage = LocalStorageBackend(path_overrides={"audio": tmp_audio_path})
@@ -1078,8 +1089,9 @@ class TestValidateScriptProviders:
     """Provider-aware validation. Every existing OpenAI script must still pass."""
 
     def test_openai_is_the_default(self, minimal_script):
-        # No provider anywhere — the OpenAI speed range applies.
-        minimal_script["speakers"][0]["speed"] = 3.0
+        # No provider anywhere — the OpenAI speed range applies (1.4 is outside
+        # ElevenLabs' 0.7-1.2).
+        minimal_script["speakers"][0]["speed"] = 1.4
         _validate_script(minimal_script)
 
     def test_unknown_speaker_provider_raises(self, minimal_script):
@@ -1122,10 +1134,10 @@ class TestValidateScriptProviders:
             _validate_script(minimal_script)
 
     def test_speaker_provider_overrides_config(self, minimal_script):
-        # config says elevenlabs, the speaker says openai — 2.0 is legal there.
+        # config says elevenlabs, the speaker says openai — 1.4 is legal there.
         minimal_script["config"]["provider"] = "elevenlabs"
         minimal_script["speakers"][0]["provider"] = "openai"
-        minimal_script["speakers"][0]["speed"] = 2.0
+        minimal_script["speakers"][0]["speed"] = 1.4
         _validate_script(minimal_script)
 
     def test_default_provider_argument_applies(self, minimal_script):
@@ -1230,7 +1242,7 @@ def _openai_client(mocker, content=b"OPENAI_MP3"):
     response.content = content
     client = mocker.MagicMock()
     client.audio.speech.create = mocker.AsyncMock(return_value=response)
-    mocker.patch("sanzaru.audio.providers.openai_provider.get_client", return_value=client)
+    patch_openai_chunks(mocker, client.audio.speech.create)
     return client
 
 
@@ -1304,7 +1316,9 @@ async def test_openai_segments_carry_voice_speed_and_instructions(mocker, podcas
     await generate_podcast(script)
 
     calls = {c.kwargs["input"]: c.kwargs for c in client.audio.speech.create.await_args_list}
-    assert calls["First."]["voice"] == "onyx"
+    # onyx was a speech-endpoint voice the Realtime API refuses; a saved script
+    # naming it still renders, on the nearest voice it has (#112).
+    assert calls["First."]["voice"] == "cedar"
     assert calls["First."]["speed"] == 1.25
     assert calls["First."]["instructions"] == "Be warm"
     assert calls["Second."]["speed"] == 0.8
@@ -1424,10 +1438,12 @@ async def test_elevenlabs_fan_out_respects_max_concurrency(mocker, podcast_env, 
 
 @pytest.mark.integration
 @pytest.mark.anyio
-async def test_openai_fan_out_stays_unbounded(mocker, podcast_env):
-    """Zero-behavior-change guard: OpenAI-only episodes must not be throttled."""
+async def test_openai_fan_out_runs_at_the_provider_session_cap(mocker, podcast_env, monkeypatch):
+    """Each OpenAI chunk is its own Realtime session now (#112), so the provider
+    caps itself at DEFAULT_OPENAI_TTS_CONCURRENCY rather than reporting no cap."""
     import anyio
 
+    from sanzaru.audio.providers.openai_provider import DEFAULT_OPENAI_TTS_CONCURRENCY
     from sanzaru.tools.podcast import generate_podcast
 
     in_flight = 0
@@ -1445,18 +1461,19 @@ async def test_openai_fan_out_stays_unbounded(mocker, podcast_env):
 
     client = mocker.MagicMock()
     client.audio.speech.create = mocker.AsyncMock(side_effect=create)
-    mocker.patch("sanzaru.audio.providers.openai_provider.get_client", return_value=client)
+    patch_openai_chunks(mocker, client.audio.speech.create)
 
     script = {
         "title": "unbounded_ep",
         "speakers": [{"id": "host", "name": "Alex", "voice": "ash", "speed": 1.0, "instructions": "x"}],
-        "segments": [{"speaker": "host", "text": f"Segment {i}."} for i in range(8)],
+        "segments": [{"speaker": "host", "text": f"Segment {i}."} for i in range(DEFAULT_OPENAI_TTS_CONCURRENCY + 4)],
         "config": {"default_pause_ms": 200, "normalize_loudness": True, "output_format": "mp3"},
     }
 
+    monkeypatch.delenv("SANZARU_OPENAI_MAX_CONCURRENCY", raising=False)
     await generate_podcast(script)
 
-    assert peak == 8
+    assert peak == DEFAULT_OPENAI_TTS_CONCURRENCY
 
 
 @pytest.mark.integration
@@ -1618,7 +1635,7 @@ async def test_foreign_model_falls_back_per_provider(mocker, podcast_env, fake_e
     assert el_client.text_to_speech.calls[0]["model_id"] == "eleven_flash_v2_5"
     # OpenAI's resolve_model accepts unknown names, so a foreign one would
     # otherwise sail through to the API as-is.
-    assert openai_client.audio.speech.create.await_args.kwargs["model"] == "gpt-4o-mini-tts"
+    assert openai_client.audio.speech.create.await_args.kwargs["model"] == "gpt-realtime-2.1-mini"
 
 
 @pytest.mark.audio
@@ -1772,7 +1789,7 @@ async def test_generate_podcast_reports_characters_submitted(mocker, tmp_audio_p
     mock_response.content = b"FAKE"
     mock_client = mocker.MagicMock()
     mock_client.audio.speech.create = mocker.AsyncMock(return_value=mock_response)
-    mocker.patch("sanzaru.audio.providers.openai_provider.get_client", return_value=mock_client)
+    patch_openai_chunks(mocker, mock_client.audio.speech.create)
     mocker.patch("sanzaru.tools.podcast._stitch_audio", return_value=b"STITCHED")
     mocker.patch(
         "sanzaru.infrastructure.file_system.get_storage",
@@ -1807,7 +1824,7 @@ async def test_usage_is_reported_per_provider(mocker, tmp_audio_path):
     openai_response.content = b"FAKE"
     openai_client = mocker.MagicMock()
     openai_client.audio.speech.create = mocker.AsyncMock(return_value=openai_response)
-    mocker.patch("sanzaru.audio.providers.openai_provider.get_client", return_value=openai_client)
+    patch_openai_chunks(mocker, openai_client.audio.speech.create)
 
     async def fake_stream(**kwargs):
         yield b"ELEVEN"
@@ -2105,7 +2122,7 @@ def _tracking_openai_client(mocker):
 
     client = mocker.MagicMock()
     client.audio.speech.create = mocker.AsyncMock(side_effect=create)
-    mocker.patch("sanzaru.audio.providers.openai_provider.get_client", return_value=client)
+    patch_openai_chunks(mocker, client.audio.speech.create)
     return peak
 
 
@@ -2119,13 +2136,14 @@ def _many_segment_script(count: int) -> dict:
 @pytest.mark.integration
 @pytest.mark.anyio
 async def test_openai_fan_out_is_bounded_by_default(mocker, podcast_env, monkeypatch):
-    """The OpenAI provider reports no cap of its own, and the fan-out used to
-    read that as "no limiter": every segment went out at once, and a 2,000
-    segment script was 2,000 concurrent sockets (CWE-770). `MAX_SEGMENTS`
-    bounds the work; this is what bounds the concurrency."""
+    """A provider reporting no cap of its own (OpenAI with
+    SANZARU_OPENAI_MAX_CONCURRENCY=0) used to be read as "no limiter": every
+    segment went out at once, and a 2,000 segment script was 2,000 concurrent
+    sockets (CWE-770). `MAX_SEGMENTS` bounds the work; this is what bounds the
+    concurrency."""
     from sanzaru.tools.podcast import DEFAULT_PODCAST_MAX_CONCURRENCY, generate_podcast
 
-    monkeypatch.delenv("SANZARU_OPENAI_MAX_CONCURRENCY", raising=False)
+    monkeypatch.setenv("SANZARU_OPENAI_MAX_CONCURRENCY", "0")
     peak = _tracking_openai_client(mocker)
 
     await generate_podcast(_many_segment_script(DEFAULT_PODCAST_MAX_CONCURRENCY + 8))

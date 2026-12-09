@@ -606,9 +606,28 @@ def test_audio_speak_defaults_are_unchanged(mocker, tmp_path):
     assert result.exit_code == 0, result.stderr
     kwargs = tts.call_args.kwargs
     assert kwargs["provider"] == "openai"
-    assert kwargs["model"] == "gpt-4o-mini-tts"
+    assert kwargs["model"] == "gpt-realtime-2.1-mini"
     assert kwargs["voice"] == "alloy"
     assert kwargs["voice_settings"] is None
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(("flag", "value"), [("--model", "gpt-4o-mini-tts"), ("--voice", "onyx")])
+def test_audio_speak_still_accepts_retired_openai_names(mocker, tmp_path, flag, value):
+    """Retired speech-endpoint names reach the provider, which maps them (#112).
+
+    Refusing them at the CLI would break every saved command that names one.
+    """
+    tts = mocker.patch(
+        "sanzaru.tools.audio.create_audio",
+        mocker.AsyncMock(return_value=TTSResult(output_file="out.mp3")),
+    )
+    (tmp_path / "out.mp3").write_bytes(b"mp3")
+
+    result = CliRunner().invoke(cli, ["audio", "speak", "hello", flag, value, "-o", str(tmp_path)])
+
+    assert result.exit_code == 0, result.stderr
+    assert tts.call_args.kwargs[flag.removeprefix("--")] == value
 
 
 @pytest.mark.integration

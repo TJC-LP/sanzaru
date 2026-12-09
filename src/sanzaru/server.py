@@ -434,13 +434,14 @@ if check_image_available():
 # ==================== AUDIO TOOLS (CONDITIONAL) ====================
 if check_audio_available():
     from openai.types import AudioModel, AudioResponseFormat
-    from openai.types.audio.speech_model import SpeechModel
 
     from .audio.constants import (
         DEFAULT_AUDIO_CHAT_MODEL,
         AudioChatModel,
         ElevenLabsModel,
         EnhancementType,
+        LegacyOpenAITTSModel,
+        OpenAITTSModel,
         SortBy,
         TTSProviderName,
         TTSVoice,
@@ -540,7 +541,7 @@ if check_audio_available():
         text_prompt: str,
         # None so each provider resolves its own default — hardcoding the OpenAI
         # pair here made provider="elevenlabs" unreachable from MCP.
-        model: SpeechModel | ElevenLabsModel | None = None,
+        model: OpenAITTSModel | ElevenLabsModel | LegacyOpenAITTSModel | None = None,
         voice: TTSVoice | str | None = None,
         instructions: str | None = None,
         speed: float = 1.0,
@@ -563,7 +564,8 @@ if check_audio_available():
     @_llm_facing
     async def generate_podcast(
         script: podcast.PodcastScript,
-        model: SpeechModel | ElevenLabsModel = "gpt-4o-mini-tts",
+        # None, like create_audio: each speaker's provider resolves its own default.
+        model: OpenAITTSModel | ElevenLabsModel | LegacyOpenAITTSModel | None = None,
         provider: TTSProviderName = "openai",
         # `Filename`, not `str`: the same constraint SimulationBrief.filename
         # carries, so a path is refused by the schema before an episode is

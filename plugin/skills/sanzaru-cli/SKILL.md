@@ -91,7 +91,7 @@ and will bite if you assume otherwise:
   instead. The default `eleven_v4` performs stacked tags in order (`[whispers] [nervously]`).
 - Speed is 0.7–1.2, and `eleven_v4`, `eleven_v4_turbo` and `eleven_v3` refuse any change (the API
   accepts it on those and silently ignores it). Out-of-range values raise rather than
-  being rescaled from OpenAI's 0.25–4.0, so `--speed 2.0` never quietly means two things.
+  being rescaled from OpenAI's 0.25–1.5, so `--speed 1.4` never quietly means two things.
 - `--voice-settings '{"stability":0.4,"similarity_boost":0.85}'` is ElevenLabs-only.
 
 Podcast speakers choose independently (`speaker.provider` > `config.provider` > `--provider`), so

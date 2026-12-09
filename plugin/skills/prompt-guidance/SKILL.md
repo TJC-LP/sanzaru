@@ -73,8 +73,10 @@ Image prompts: name the subject, medium and composition; state text to render in
 one lighting anchor. For edits, describe the *change*, not what is already in the picture.
 
 ### Audio (TTS)
-- **gpt-4o-mini-tts**: recommended default; `instructions` steer delivery ("warm, unhurried")
-- OpenAI voices: alloy, ash, ballad, coral, echo, fable, nova, onyx, sage, shimmer
+- **gpt-realtime-2.1-mini** (OpenAI default, on the Realtime API): `instructions` steer delivery
+  ("warm, unhurried"); the retired `gpt-4o-mini-tts` / `tts-1` names map to it
+- OpenAI voices: marin and cedar (best quality), alloy, ash, ballad, coral, echo, sage, shimmer, verse;
+  the retired fable, nova and onyx map to ballad, marin and cedar
 - ElevenLabs (`eleven_v4`, default): inline audio tags like `[whispers]` instead of `instructions`;
   v4 performs stacked tags in order (`[whispers] [nervously] Like this.`)
 
