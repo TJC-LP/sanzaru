@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Literal, cast
 import anyio
 import click
 
-from ..mainline_models import DEFAULT_MAINLINE_MODEL, MAINLINE_MODELS, MainlineModel
+from ..mainline_models import ACCEPTED_MAINLINE_MODELS, DEFAULT_MAINLINE_MODEL, MAINLINE_MODELS, MainlineModel
 from ._io import (
     OutputPlan,
     PathSession,
@@ -189,10 +189,14 @@ async def wait_one_image(
 @click.argument("prompt")
 @click.option(
     "--model",
-    type=click.Choice(list(MAINLINE_MODELS)),
+    # Legacy ids stay valid choices so pinned scripts keep working, but only the
+    # current ones are listed (#113).
+    type=click.Choice(list(ACCEPTED_MAINLINE_MODELS)),
+    show_choices=False,
+    metavar="MODEL",
     default=DEFAULT_MAINLINE_MODEL,
     show_default=True,
-    help="Mainline model driving the image tool (the image model is --image-model).",
+    help=f"Mainline model driving the image tool: {', '.join(MAINLINE_MODELS)} (the image model is --image-model).",
 )
 @click.option("--image-model", default=None, help="Image model in the tool config (default gpt-image-2.6-flare).")
 @click.option("--size", default=None, help="e.g. 1536x1024 (gpt-image-2.6/2.5/2 allow most 16-multiples).")

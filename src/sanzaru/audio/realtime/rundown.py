@@ -27,9 +27,15 @@ from ...config import logger
 from .producer import DEFAULT_TURN_SECONDS, DEFAULT_VOICES
 from .types import MAX_ACT_SECONDS, MAX_ACTS, MAX_EPISODE_MINUTES, ActBrief, HostSpec, Rundown
 
-DEFAULT_PLANNER_MODEL = "gpt-5.5"
+DEFAULT_PLANNER_MODEL = "gpt-6.2-sol"
 """A text model, not a realtime one. One call per episode, and its output shapes
-everything downstream, so this defaults to a strong model rather than a cheap one."""
+everything downstream, so this defaults to a strong model rather than a cheap one.
+
+gpt-6.2-sol since #113 (was gpt-5.5, at 2.5x the input and 3x the output price):
+planned side by side on the same premise, it kept to the prompt's 3-4 points per
+act with concrete, single-sentence claims and a handoff that sets up the next
+act. Its tokens are not charged against `max_cost_usd` — only realtime audio
+and transcription are priced."""
 
 DEFAULT_ACTS = 4
 DEFAULT_TARGET_MINUTES = 12.0

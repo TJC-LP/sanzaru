@@ -47,7 +47,7 @@ wait_for([more.id], download=True)
 Build up an image through conversational refinement using `previous_response_id`.
 
 ```python
-# Round 1: Initial concept (mainline model defaults to gpt-6-astra; pass model="gpt-5.6-terra" to save)
+# Round 1: Initial concept (mainline model defaults to gpt-6.2-astra; pass model="gpt-6.1-terra" to save)
 resp1 = create_image(prompt="modern minimalist logo for AI company")
 wait_for([resp1.id])  # each round must finish before the next builds on it
 

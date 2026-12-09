@@ -112,7 +112,7 @@ src/sanzaru/
 │   ├── realtime/       # Simulated podcasts: agents that actually converse
 │   │   ├── types.py    # HostSpec/ActBrief/Rundown/Turn/RealtimeUsage + PCM16 helpers
 │   │   ├── agent.py    # one persona on one connection: configure/speak/hear/steer
-│   │   ├── live_agent.py # same surface on the full-duplex Live API (gpt-live-1, per-minute billing)
+│   │   ├── live_agent.py # same surface on the full-duplex Live API (gpt-live-1.1, per-minute billing)
 │   │   ├── duplex.py   # gpt-live default: chain-fed hosts, silent notes on the act clock, mixed act
 │   │   ├── producer.py # floor control, coverage steering, act budgets, prompts
 │   │   ├── rundown.py  # pre-production: premise → parallel-recordable acts
@@ -369,7 +369,7 @@ Non-obvious things that are easy to break:
   paying to re-record: `_refuse_a_resume_that_cannot_finish` projects the remaining acts and
   stops first, and the CLI's ceiling envelope prints a resume command with a raised
   `--max-cost` (`CostBudget.suggested_limit_usd`).
-- **`gpt-live-1` is a different API, and its default mode is a different protocol.**
+- **`gpt-live-*` (gpt-live-1.1; gpt-live-1 until its 2027-06-01 shutdown) is a different API, and its default mode is a different protocol.**
   `is_live_model()` (prefix `gpt-live`) routes a host to `live_agent.LiveAgent`:
   `client.live.connect()` with no model on the URL, one immutable `session.start`, every append
   acked with `*.appended` (matched by `event_id`). Measured facts the design rests on: **the
@@ -813,7 +813,7 @@ SANZARU_REALTIME_ACT_BUDGET=3000      # per-act wall clock; default 3000s, under
 # Also the way to make an unlisted model usable *with* max_cost_usd: a ceiling
 # over a model nothing can price is refused, not silently un-enforced.
 SANZARU_REALTIME_PRICE_GPT_REALTIME_2_1=4,0.4,32,0.4,64,24
-SANZARU_REALTIME_PRICE_GPT_LIVE_1=0,0,0,0,0,0,0.05
+SANZARU_REALTIME_PRICE_GPT_LIVE_1_1=0,0,0,0,0,0,0.05
 
 # HTTP transport security (ignored on stdio). None of these load from `.env` —
 # the loader is an allowlist and a planted file must not weaken transport auth;

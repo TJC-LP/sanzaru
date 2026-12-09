@@ -23,7 +23,7 @@ which arguments, how to wait. For prompt craft (what to say to a video or image 
 | | `list_local_videos` | sync | List downloaded video files |
 | **Image** | `generate_image` | **sync** | Images API — returns the finished image (RECOMMENDED for one-shots) |
 | | `edit_image` | **sync** | Edit/compose images (up to 16 inputs, optional mask) |
-| | `create_image` | async | Responses API — refinement chains (`previous_response_id`) and parallel batches; `model` picks the mainline model (`gpt-6-astra` default, `gpt-5.6-sol`/`terra`/`luna`) |
+| | `create_image` | async | Responses API — refinement chains (`previous_response_id`) and parallel batches; `model` picks the mainline model (`gpt-6.2-astra` default, `gpt-6.2-sol`, `gpt-6.1-terra`, `gpt-6-luna`) |
 | | `get_image_status` | one-off | Single status check; prefer `wait_for` for waiting |
 | | `download_image` | sync | Download completed image |
 | **Inspect** | `inspect_image` | sync | **See an image yourself** — returns it as visual content; `region` zooms in to read small text |
@@ -35,7 +35,7 @@ which arguments, how to wait. For prompt craft (what to say to a video or image 
 | | `chat_with_audio` | sync | Audio understanding / Q&A over a file |
 | | `list_audio_files` | sync | List and filter audio files (substring or glob `pattern`, not regex) |
 | **Podcast** | `generate_podcast` | sync | **The way to make a podcast** — from a script, or from a topic (write the script yourself first). Recommended: ElevenLabs `eleven_v4`, `render_mode: "dialogue"`, `verify: true` |
-| | `simulate_podcast` | sync | **Experimental.** Unscripted — realtime or gpt-live-1 agents converse from a rundown. Most expensive tool, variable results; only when an unscripted conversation is explicitly wanted. `dry_run: true` first, set `max_cost_usd` |
+| | `simulate_podcast` | sync | **Experimental.** Unscripted — realtime or gpt-live-1.1 agents converse from a rundown. Most expensive tool, variable results; only when an unscripted conversation is explicitly wanted. `dry_run: true` first, set `max_cost_usd` |
 | **Viewer** | `view_media` | sync | Opens a video/audio/image inline (MCP App), with a Download button where the host supports it |
 
 ## Which image tool
@@ -120,7 +120,7 @@ Use `get_*_status` only for a one-off check when you are not going to wait.
 - `simulate_podcast` is **experimental**: realtime agents improvise an unscripted conversation.
   Use it only when the user explicitly asks for an unscripted/simulated conversation (or names
   the tool). Always `dry_run: true` first (plans, projects
-  cost, spends nothing), then set `max_cost_usd`. gpt-realtime bills tokens; `gpt-live-1` bills
+  cost, spends nothing), then set `max_cost_usd`. gpt-realtime bills tokens; `gpt-live-1.1` bills
   $0.05 per host-minute and runs in **duplex** mode by default (hosts hear each other live). Every
   act is checkpointed; the result carries a `resume_command` if the run stops early.
 
