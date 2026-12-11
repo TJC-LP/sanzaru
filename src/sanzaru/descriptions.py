@@ -737,7 +737,7 @@ and concatenating the audio seamlessly (the per-request limit is provider-specif
 
 Providers:
 - openai (DEFAULT): named voices, `instructions` style control, speed 0.25-1.5. Read aloud by
-  gpt-realtime-2.1-mini on the Realtime API (OpenAI shut down its speech-endpoint models,
+  gpt-realtime-2.1-mini on the Realtime API (OpenAI shuts down its speech-endpoint models,
   gpt-4o-mini-tts and tts-1, on 2027-01-06)
 - elevenlabs: voice library + `voice_settings` tuning, speed 0.7-1.2, needs ELEVENLABS_API_KEY
   and the [elevenlabs] extra
@@ -909,7 +909,8 @@ one edit cycle rather than one per field.
     "output_bitrate": string,        // MP3 bitrate (optional; default "192k")
     "provider": string,              // Optional episode default: "openai" | "elevenlabs"
     "max_concurrency": number,       // Optional cap on parallel TTS requests (positive int;
-                                     // default 32 per provider). ElevenLabs enforces a per-tier
+                                     // default: the provider's own cap - 8 Realtime sessions for
+                                     // OpenAI - else 32). ElevenLabs enforces a per-tier
                                      // cap (2-15, or 4-30 on Flash/Turbo v2.5 — v4 Turbo is in
                                      // the standard pool); lower this if you see HTTP 429.
     "render_mode": string,           // Optional: "segments" (default) | "dialogue"

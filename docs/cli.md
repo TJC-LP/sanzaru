@@ -262,12 +262,14 @@ mpeg mpga ogg wav webm`) — none of these commands can create a `.json` or `.ht
 | `--speed` | 0.25–1.5 | 0.7–1.2; `eleven_v4`, `eleven_v4_turbo` and `eleven_v3` refuse any change (the API accepts it there and ignores it) |
 | `--voice-settings` | rejected | JSON: `stability`, `similarity_boost`, `style`, `use_speaker_boost`, `speed` |
 
-OpenAI shut down its speech-endpoint models (`gpt-4o-mini-tts`, `tts-1`, `tts-1-hd`) on 2027-01-06,
+OpenAI shuts down its speech-endpoint models (`gpt-4o-mini-tts`, `tts-1`, `tts-1-hd`) on 2027-01-06,
 and the replacement it names, `gpt-realtime-2.1-mini`, runs only on the Realtime API. The `openai`
 provider therefore opens one Realtime session per chunk (up to `SANZARU_OPENAI_MAX_CONCURRENCY`,
 default 8, at once) and has the model read the chunk aloud. Each chunk's transcript is compared with
 the text, and a chunk the model did not read as written is rendered again, up to three times. It
-costs about $0.025 per minute of audio.
+costs about $0.025 per minute of audio. Realtime returns raw PCM, so OpenAI speech needs the
+`ffmpeg` binary to encode mp3 (the speech endpoint returned mp3 itself); without it the command
+stops before opening a session, as a config error (exit 3).
 
 ElevenLabs needs `ELEVENLABS_API_KEY` and `uv pip install 'sanzaru[elevenlabs]'`; either missing is
 a config error (exit 3). Set `SANZARU_ELEVENLABS_MAX_CONCURRENCY` if you hit HTTP 429 — their cap
@@ -483,9 +485,9 @@ allocation or a connection: at most 2000 segments of 40000 characters each; `pau
 `default_pause_ms`, `intro_silence_ms` and `outro_silence_ms` each 0–60000 ms; and no more than
 an hour of silence in total (summed as if every segment's pause were inserted — the final
 segment's is not, so the bound is conservative). A JSON `null` on any of those means "not set",
-the same as leaving the key out. Segments fan out at most 32-wide per provider by default —
-`config.max_concurrency` raises or lowers that, `SANZARU_OPENAI_MAX_CONCURRENCY` and ElevenLabs'
-tier caps still win when set. The `-o` name must be a bare filename with an audio extension
+the same as leaving the key out. Segments fan out up to each provider's own cap (8 Realtime
+sessions for OpenAI, `SANZARU_OPENAI_MAX_CONCURRENCY`; ElevenLabs' tier cap), else 32-wide —
+`config.max_concurrency` raises or lowers that. The `-o` name must be a bare filename with an audio extension
 (`mp3`, `wav`, `m4a`, `flac`, `ogg`, …) and may not be a simulated run's bookkeeping
 (`simrun_<id>.json`) or the audio of a recorded act (a `<name>.json` act sidecar beside it); all
 three refusals are usage errors (exit 2) and cost nothing.

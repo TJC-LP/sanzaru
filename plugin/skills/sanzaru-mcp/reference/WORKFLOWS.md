@@ -104,7 +104,7 @@ fable, nova and onyx are retired (OpenAI's Realtime API does not serve them); th
 to ballad, marin and cedar.
 
 **Tips:**
-- OpenAI speech is read by `gpt-realtime-2.1-mini` on the Realtime API (the default; OpenAI shut down
+- OpenAI speech is read by `gpt-realtime-2.1-mini` on the Realtime API (the default; OpenAI shuts down
   `gpt-4o-mini-tts` and `tts-1` on 2027-01-06)
 - Use `instructions` for style guidance ("British accent", "whispered", "excited")
 - Use `speed` (0.25-1.5) for pacing control

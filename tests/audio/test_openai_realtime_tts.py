@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 """The OpenAI TTS provider's Realtime protocol (#112).
 
-OpenAI shut down /v1/audio/speech on 2027-01-06; its replacement only runs on
+OpenAI shuts down /v1/audio/speech on 2027-01-06; its replacement only runs on
 the Realtime API, a conversational model. Every rule these tests pin is one a
 2026-12-09 measurement forced (see the provider's module docstring): the text in
 a tagged user message, the transcript check, retries on a dropped socket.
@@ -96,7 +96,7 @@ class FakeClient:
         behaviour = self._behaviours.pop(0) if len(self._behaviours) > 1 else self._behaviours[0]
         if isinstance(behaviour, BaseException):
             raise behaviour
-        conn = FakeConnection(behaviour)
+        conn = behaviour if isinstance(behaviour, FakeConnection) else FakeConnection(behaviour)
         self.connections.append(conn)
         return conn
 
@@ -266,6 +266,34 @@ class TestFailures:
         assert len(client.models) == 2
 
     @pytest.mark.anyio
+    async def test_a_graceful_close_while_sending_is_retried(self, monkeypatch):
+        """ConnectionClosedOK is ConnectionClosedError's sibling, and the SDK sends without catching it."""
+        from websockets.exceptions import ConnectionClosedOK
+
+        class ClosedOnSend(FakeConnection):
+            async def _update(self, *, session: dict) -> None:
+                raise ConnectionClosedOK(None, None)
+
+        client = _install(monkeypatch, FakeClient(ClosedOnSend(_read_back), _read_back))
+
+        await op.OpenAITTSProvider().synthesize_chunk(_request())
+
+        assert len(client.models) == 2
+
+    @pytest.mark.anyio
+    async def test_a_handshake_cut_off_before_the_101_is_retried(self, monkeypatch):
+        """websockets raises InvalidMessage (cause EOFError) and itself treats it as a network error."""
+        from websockets.exceptions import InvalidMessage
+
+        cut_off = InvalidMessage("did not receive a valid HTTP response")
+        cut_off.__cause__ = EOFError("connection closed while reading HTTP status line")
+        client = _install(monkeypatch, FakeClient(cut_off, _read_back))
+
+        await op.OpenAITTSProvider().synthesize_chunk(_request())
+
+        assert len(client.models) == 2
+
+    @pytest.mark.anyio
     async def test_an_invalid_request_is_not_retried(self, monkeypatch):
         """A bad voice is refused the same way every time; three tries would just bill three sessions."""
         error = SimpleNamespace(type="invalid_request_error", message="Invalid value: 'onyx'.")
@@ -337,6 +365,48 @@ class TestFailures:
         assert client.models == []
 
 
+class TestTheMp3Encoder:
+    """Realtime returns PCM; the speech endpoint returned mp3, so this is new with #112."""
+
+    @pytest.mark.anyio
+    async def test_no_ffmpeg_is_a_config_error_before_any_session(self, monkeypatch):
+        """An encode failure after the render would be a billed session thrown away."""
+        from sanzaru.audio.providers import synthesize_speech
+
+        client = _install(monkeypatch, FakeClient(_read_back))
+        monkeypatch.setattr(op.shutil, "which", lambda name: None)
+
+        with pytest.raises(RuntimeError, match="ffmpeg"):
+            await synthesize_speech(op.OpenAITTSProvider(), _request())
+
+        assert client.models == []
+
+    @pytest.mark.anyio
+    async def test_no_pydub_is_a_config_error_before_any_session(self, monkeypatch):
+        from sanzaru.audio.providers import synthesize_speech
+
+        client = _install(monkeypatch, FakeClient(_read_back))
+        real_find_spec = op.find_spec
+        monkeypatch.setattr(op, "find_spec", lambda name: None if name == "pydub" else real_find_spec(name))
+
+        with pytest.raises(ImportError, match=r"sanzaru\[audio\]"):
+            await synthesize_speech(op.OpenAITTSProvider(), _request())
+
+        assert client.models == []
+
+    def test_the_lookup_follows_pydubs_converter_at_call_time(self, monkeypatch):
+        """tjc-sanzaru puts a static ffmpeg on PATH at startup; a path set on pydub counts too."""
+        from pydub import AudioSegment
+
+        seen: list[str] = []
+        monkeypatch.setattr(AudioSegment, "converter", "/opt/static/ffmpeg")
+        monkeypatch.setattr(op.shutil, "which", lambda name: seen.append(name) or name)
+
+        op.OpenAITTSProvider().validate(_request())
+
+        assert seen == ["/opt/static/ffmpeg"]
+
+
 @pytest.mark.parametrize(
     ("text", "transcript"),
     [
@@ -348,6 +418,12 @@ class TestFailures:
         ("We raised $4.2M in Q3.", "We raised 4.2M in Q3."),
         ("It's the 3rd of May.", "It's the third of May."),
         ("Email rc@example.com today.", "Email rc at example dot com today."),
+        # Roman numerals are numbers in letters; 3 of 12 such renders came back
+        # spelled out and scored 0.67-0.88 before they were excluded (2026-12-11).
+        ("Henry VIII.", "Henry the Eighth."),
+        ("Rocky IV.", "Rocky Four."),
+        ("Like in World War II?", "Like in World War Two?"),
+        ("Item No. 7 is next.", "Item number seven is next."),
     ],
 )
 @pytest.mark.anyio
@@ -377,6 +453,14 @@ class TestReadCoverage:
     )
     def test_measured_failures_fall_under_the_floor(self, text, transcript):
         assert op.read_coverage(text, transcript) < op.READ_MIN_COVERAGE
+
+    def test_skipping_roman_numerals_does_not_hide_a_dropped_word(self):
+        assert op.read_coverage("Chapter XII begins at dawn.", "XII.") < op.READ_MIN_COVERAGE
+        assert op.read_coverage("Okay.", "Sure.") < op.READ_MIN_COVERAGE
+
+    def test_only_upper_case_roman_numerals_are_skipped(self):
+        """Lower-case list markers came back verbatim, and 'mix' or 'did' are words."""
+        assert op._letters(op._ROMAN_NUMERAL.sub(" ", "Section 4(b)(ii): I did mix the CD.")) == "sectionbiididmixthe"
 
     def test_a_text_without_letters_has_nothing_to_check(self):
         assert op.read_coverage("123, 456!", "one hundred twenty-three") == 1.0

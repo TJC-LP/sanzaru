@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 """OpenAI text-to-speech provider, on the Realtime API.
 
-OpenAI shut down every `/v1/audio/speech` model (`tts-1`, `tts-1-hd`,
+OpenAI shuts down every `/v1/audio/speech` model (`tts-1`, `tts-1-hd`,
 `gpt-4o-mini-tts` and its snapshots) on 2027-01-06. The replacement it names,
 `gpt-realtime-2.1-mini`, is served only on the Realtime API, which is a
 conversational model rather than a speech engine (#112). This provider opens one
@@ -33,13 +33,18 @@ from measurements on 2026-12-09:
   the model writes "72°F" as "72 degrees Fahrenheit", a URL as "sanzaru dot dev
   slash docs" and "3rd" as "third", which scored 0.4-0.8 by words on lines it
   read correctly and would have failed them on every attempt. Respellings only
-  touch digits and symbols, while every measured failure dropped or replaced
+  touch numbers and symbols, while every measured failure dropped or replaced
   ordinary words: by letters, good reads scored >= 0.99 and failures <= 0.81.
+  Numbers include Roman numerals, which are letters: "Henry VIII." came back as
+  "Henry the Eighth." in 1 of 3 renders (0.67), so they are not scored either.
 - **Connections fail transiently** ("timed out during opening handshake", 3 in
   288 sessions at 8 in flight), and the HTTP client's automatic retries do not
   cover a WebSocket, so connection errors go through the same attempt loop.
 - **`speed` is post-processing, 0.25-1.5**, and the API refuses fable, nova and
   onyx (constants.LEGACY_OPENAI_VOICES maps them).
+- **The PCM is encoded to mp3 here, which needs ffmpeg** (the speech endpoint
+  returned mp3 itself). `validate` checks for it before any session is opened,
+  so a missing binary is a config error rather than a billed render that fails.
 
 Every `openai.realtime` import is function-local or TYPE_CHECKING-only, and so
 is pydub: the CLI startup-weight test forbids either at `sanzaru.cli` import.
@@ -49,6 +54,7 @@ from __future__ import annotations
 
 import base64
 import re
+import shutil
 import unicodedata
 from difflib import SequenceMatcher
 from importlib.util import find_spec
@@ -101,6 +107,12 @@ READ_ATTEMPTS = 3
 READ_MIN_COVERAGE = 0.9
 # Usually unspoken, so not counted against a reading of a URL.
 _UNSPOKEN = re.compile(r"\b(?:https?://|www\.)", re.IGNORECASE)
+# Numbers written in letters. The model says them as numbers ("Rocky IV." ->
+# "Rocky Four.", "World War II" -> "World War Two", 3 of 12 renders on
+# 2026-12-11), so like digits they are not scored. Upper case only: lower-case
+# list markers ("4(b)(ii)") came back verbatim. The pronoun "I" and a few
+# acronyms (CD, MD) match too, which only makes the check a letter less strict.
+_ROMAN_NUMERAL = re.compile(r"\b(?=[MDCLXVI])M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})\b")
 # Rendering runs ~7x faster than real time (240 s of audio in ~31 s), so a
 # 4000-character chunk finishes in well under a minute. Generous on purpose:
 # the bound exists so a stalled socket cannot hold a limiter slot forever.
@@ -132,14 +144,18 @@ def read_coverage(text: str, transcript: str) -> float:
 
     Letters only, on purpose: digits and symbols are exactly what the model
     respells ("72°F" -> "72 degrees Fahrenheit", "$4.2M" -> "4.2M"), and an
-    expansion only *adds* letters, which recall does not penalise. What it does
-    catch is ordinary words going missing, which is what every measured failure
-    looked like. A text with no letters at all has nothing to check.
+    expansion only *adds* letters, which recall does not penalise. Roman
+    numerals are numbers spelled in letters and are respelled the same way, so
+    they are dropped from the text first. What it does catch is ordinary words
+    going missing, which is what every measured failure looked like. A text
+    with no letters at all has nothing to check.
 
-    Recall only: a reading with a short reply *appended* would pass. None of
-    ~800 measured sessions did that; they replaced or dropped text instead.
+    Recall only: a reading with a short reply *appended* would pass, and on a
+    one-word line so would most replacements. None of ~830 measured sessions
+    did that, short bait lines ("Hello.", "Go on.") included; they replaced or
+    dropped text instead.
     """
-    want = _letters(_UNSPOKEN.sub(" ", text))
+    want = _letters(_ROMAN_NUMERAL.sub(" ", _UNSPOKEN.sub(" ", text)))
     if not want:
         return 1.0
     got = _letters(transcript)
@@ -168,6 +184,30 @@ def script_message(text: str) -> dict[str, object]:
     }
 
 
+def _require_mp3_encoder() -> None:
+    """Refuse before a session is billed if its PCM could not be encoded to mp3.
+
+    Looked up per call, not at import: a deployment may put ffmpeg on PATH at
+    startup (tjc-sanzaru's static-ffmpeg) or point pydub's converter at it.
+
+    Raises:
+        ImportError: pydub is not installed.
+        RuntimeError: The ffmpeg binary pydub spawns is not found.
+    """
+    if find_spec("pydub") is None:
+        raise ImportError(
+            "OpenAI text-to-speech encodes its audio to mp3 with pydub - install with: uv pip install 'sanzaru[audio]'"
+        )
+    from pydub import AudioSegment
+
+    converter = str(getattr(AudioSegment, "converter", "ffmpeg"))
+    if shutil.which(converter) is None:
+        raise RuntimeError(
+            f"OpenAI text-to-speech encodes its audio to mp3 with ffmpeg, and {converter!r} was not found - "
+            "install it (brew install ffmpeg, apt install ffmpeg) or put it on PATH"
+        )
+
+
 class _RetryableReadError(TTSAPIError):
     """A render that may succeed if tried again."""
 
@@ -186,7 +226,7 @@ class OpenAITTSProvider:
             # Mapped, not refused: saved scripts and configs name these, and the
             # caller asked for OpenAI speech, which this still is.
             logger.warning(
-                "model=%r was an OpenAI /v1/audio/speech model, shut down on 2027-01-06 - using %s instead",
+                "model=%r is an OpenAI /v1/audio/speech model, which shuts down on 2027-01-06 - using %s instead",
                 model,
                 DEFAULT_OPENAI_TTS_MODEL,
             )
@@ -224,6 +264,7 @@ class OpenAITTSProvider:
             logger.warning(
                 "voice=%r is not a known OpenAI voice (expected one of: %s)", request.voice, ", ".join(sorted(_VOICES))
             )
+        _require_mp3_encoder()
 
     async def synthesize_chunk(self, request: SpeechRequest) -> bytes:
         pcm = await self._read_aloud(request)
@@ -275,7 +316,7 @@ async def _render(request: SpeechRequest) -> tuple[bytes, str]:
             "install with: uv pip install 'sanzaru[audio]'"
         )
     from openai import WebSocketConnectionClosedError
-    from websockets.exceptions import ConnectionClosedError, InvalidStatus
+    from websockets.exceptions import ConnectionClosed, InvalidMessage, InvalidStatus
 
     output: dict[str, object] = {"format": {"type": "audio/pcm", "rate": _SAMPLE_RATE}, "voice": request.voice}
     if request.speed != 1.0:
@@ -313,7 +354,10 @@ async def _render(request: SpeechRequest) -> tuple[bytes, str]:
         if status == 401:
             raise TTSAPIError("OpenAI rejected the API key (HTTP 401) - check OPENAI_API_KEY") from exc
         raise TTSAPIError(f"OpenAI Realtime refused the connection (HTTP {status})") from exc
-    except (OSError, ConnectionClosedError, WebSocketConnectionClosedError) as exc:
+    except (OSError, ConnectionClosed, InvalidMessage, WebSocketConnectionClosedError) as exc:
+        # ConnectionClosed covers a graceful close while sending (ConnectionClosedOK),
+        # not only an abnormal one; InvalidMessage is a handshake cut off before
+        # the HTTP 101, which websockets itself treats as a network error.
         raise _RetryableReadError(f"OpenAI Realtime connection failed: {exc!r}") from exc
     # `AsyncRealtimeConnection.__aiter__` *returns* on a graceful close instead
     # of raising, which would otherwise read as a successful silent chunk.

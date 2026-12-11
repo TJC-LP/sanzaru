@@ -40,7 +40,7 @@ ElevenLabsModel = Literal[
     "eleven_v4", "eleven_v4_turbo", "eleven_v3", "eleven_multilingual_v2", "eleven_flash_v2_5", "eleven_turbo_v2_5"
 ]
 
-# OpenAI shut down every /v1/audio/speech model (tts-1, tts-1-hd, gpt-4o-mini-tts
+# OpenAI shuts down every /v1/audio/speech model (tts-1, tts-1-hd, gpt-4o-mini-tts
 # and its snapshots) on 2027-01-06. The replacement OpenAI names,
 # gpt-realtime-2.1-mini, is served only on the Realtime API, so the "openai"
 # provider reads text aloud through a Realtime session (#112).
@@ -53,8 +53,9 @@ DEFAULT_ELEVENLABS_MODEL: ElevenLabsModel = "eleven_v4"
 
 OPENAI_TTS_MODELS: list[OpenAITTSModel] = ["gpt-realtime-2.1-mini", "gpt-realtime-2.1"]
 # Kept in the tool schemas so a saved call naming one still validates; the
-# provider maps each to DEFAULT_OPENAI_TTS_MODEL with a warning.
-LegacyOpenAITTSModel = Literal["gpt-4o-mini-tts", "tts-1", "tts-1-hd"]
+# provider maps each to DEFAULT_OPENAI_TTS_MODEL with a warning. Every id the
+# SDK's SpeechModel listed, so nothing main accepted is refused here.
+LegacyOpenAITTSModel = Literal["gpt-4o-mini-tts", "gpt-4o-mini-tts-2025-12-15", "tts-1", "tts-1-hd"]
 # Speech-endpoint model names that callers and saved scripts still carry. They
 # map to DEFAULT_OPENAI_TTS_MODEL with a warning instead of failing, so an
 # existing config keeps rendering. Matched as prefixes to catch dated snapshots

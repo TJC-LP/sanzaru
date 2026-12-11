@@ -850,6 +850,35 @@ async def test_generate_podcast_happy_path(mocker, tmp_audio_path):
 
 @pytest.mark.integration
 @pytest.mark.anyio
+async def test_no_ffmpeg_stops_an_openai_episode_before_any_speech(mocker, tmp_audio_path):
+    """OpenAI speech encodes Realtime PCM itself (#112); without ffmpeg nothing may be rendered."""
+    from sanzaru.audio.providers import openai_provider
+    from sanzaru.storage.local import LocalStorageBackend
+
+    create = mocker.AsyncMock()
+    patch_openai_chunks(mocker, create)
+    mocker.patch.object(openai_provider.shutil, "which", return_value=None)
+    mocker.patch(
+        "sanzaru.infrastructure.file_system.get_storage",
+        return_value=LocalStorageBackend(path_overrides={"audio": tmp_audio_path}),
+    )
+
+    from sanzaru.tools.podcast import generate_podcast
+
+    with pytest.raises(RuntimeError, match="ffmpeg"):
+        await generate_podcast(
+            {
+                "speakers": [{"id": "a", "name": "A", "voice": "ash"}, {"id": "b", "name": "B", "voice": "marin"}],
+                "segments": [{"speaker": "a", "text": "hello"}, {"speaker": "b", "text": "hi"}],
+            }
+        )
+
+    assert create.call_count == 0
+    assert not list(tmp_audio_path.iterdir())
+
+
+@pytest.mark.integration
+@pytest.mark.anyio
 async def test_a_bad_speaker_type_costs_nothing(mocker, tmp_audio_path):
     """`_validate_script` promises to "fail before spending a single API call".
     A non-string `name` alongside an explicit `id` broke that promise the

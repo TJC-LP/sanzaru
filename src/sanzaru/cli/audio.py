@@ -46,7 +46,7 @@ _VOICES = ["alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse"
 # a warning (fable->ballad, nova->marin, onyx->cedar; models -> the default).
 _LEGACY_VOICES = ["fable", "nova", "onyx"]
 _TTS_MODELS = ["gpt-realtime-2.1-mini", "gpt-realtime-2.1"]
-_LEGACY_TTS_MODELS = ["gpt-4o-mini-tts", "tts-1", "tts-1-hd"]
+_LEGACY_TTS_MODELS = ["gpt-4o-mini-tts", "gpt-4o-mini-tts-2025-12-15", "tts-1", "tts-1-hd"]
 _ELEVENLABS_MODELS = [
     "eleven_v4",
     "eleven_v4_turbo",
@@ -486,8 +486,9 @@ async def audio_speak(
 
     \b
     OpenAI notes: speech is read by gpt-realtime-2.1-mini on the Realtime API (OpenAI
-    shut down its speech-endpoint models on 2027-01-06). --speed is 0.25-1.5, and the
-    old voices fable, nova and onyx map to ballad, marin and cedar.
+    shuts down its speech-endpoint models on 2027-01-06), and needs ffmpeg to encode mp3.
+    --speed is 0.25-1.5, and the old voices fable, nova and onyx map to ballad, marin and
+    cedar.
     \b
     ElevenLabs notes: --voice is a voice id from your library, --speed must be
     0.7-1.2 (and v3/v4 models ignore it, so it is refused), and --instructions is ignored —

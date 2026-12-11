@@ -59,7 +59,7 @@ class TestResolution:
         # Shut down on 2027-01-06 (#112). Saved configs name them, so they map
         # with a warning instead of failing.
         assert get_provider("openai").resolve_model(model) == "gpt-realtime-2.1-mini"
-        assert "shut down on 2027-01-06" in caplog.text
+        assert "shuts down on 2027-01-06" in caplog.text
 
     def test_realtime_models_pass_through(self):
         provider = get_provider("openai")

@@ -37,6 +37,15 @@ def test_openai_voices_and_retired_names_match_the_constants():
 
 
 @pytest.mark.unit
+def test_every_speech_model_id_main_accepted_still_validates():
+    """Before #112 the tool schemas took the SDK's SpeechModel; dropping its dated snapshot was a regression."""
+    from typing import get_args
+
+    accepted_before = {"tts-1", "tts-1-hd", "gpt-4o-mini-tts", "gpt-4o-mini-tts-2025-12-15"}
+    assert accepted_before <= set(get_args(constants.LegacyOpenAITTSModel))
+
+
+@pytest.mark.unit
 def test_audio_chat_models_match_the_constants():
     """The gpt-4o audio-preview models were retired while the CLI still defaulted to one."""
     assert cli_audio._AUDIO_CHAT_MODELS == constants.AUDIO_CHAT_MODELS

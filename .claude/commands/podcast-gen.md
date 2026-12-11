@@ -109,7 +109,7 @@ differences so listeners can distinguish speakers without visual cues.
 | sage | Calm, soothing | Closing segments, thoughtful commentary |
 | verse | Versatile, expressive | Creative segments |
 
-OpenAI's Realtime API, which reads OpenAI speech since `gpt-4o-mini-tts` shut down on 2027-01-06,
+OpenAI's Realtime API, which reads OpenAI speech because `gpt-4o-mini-tts` shuts down on 2027-01-06,
 does not serve fable, nova or onyx; scripts that name them still render, mapped to ballad, marin and
 cedar.
 

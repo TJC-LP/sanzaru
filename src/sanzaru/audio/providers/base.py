@@ -252,7 +252,8 @@ async def synthesize_speech(
     provider.validate(request)
 
     # Local import: pydub is an optional extra, and the single-chunk path (the
-    # common case) must not require it.
+    # common case) must not require it here. A provider that does its own
+    # encoding (OpenAI's Realtime PCM -> mp3) checks for it in `validate`.
     from ...infrastructure import split_text_for_tts
 
     chunks = split_text_for_tts(request.text, provider.max_chunk_chars(request.model))
