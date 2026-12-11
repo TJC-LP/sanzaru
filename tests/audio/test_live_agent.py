@@ -427,7 +427,10 @@ class TestLivePricing:
         assert usage_cost(RealtimeUsage(live_seconds=90.0), "gpt-live-1.1") == pytest.approx(0.075)
 
     def test_a_dated_1_1_snapshot_prices_like_1_1_not_1(self):
-        """Longest prefix wins: an env override on 1.1 must reach its dated snapshots."""
+        """Longest prefix wins: a dated 1.1 snapshot lands on the 1.1 row, not gpt-live-1's.
+
+        Table rows only: an env override is read for the exact model name, so a
+        dated snapshot needs its own variable (unchanged from before #113)."""
         assert prices_for("gpt-live-1.1-2026-12-01") is PRICES["gpt-live-1.1"]
 
     def test_gpt_live_1_keeps_its_row_for_resumes(self):

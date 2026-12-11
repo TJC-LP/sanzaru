@@ -295,7 +295,7 @@ override without waiting for a release:
 # text_in,cached_text_in,audio_in,cached_audio_in,audio_out,text_out — USD per 1M tokens
 export SANZARU_REALTIME_PRICE_GPT_REALTIME_2_1=4,0.4,32,0.4,64,24
 # an optional seventh value is USD per session-minute, for duration-billed models
-export SANZARU_REALTIME_PRICE_GPT_LIVE_1=0,0,0,0,0,0,0.05
+export SANZARU_REALTIME_PRICE_GPT_LIVE_1_1=0,0,0,0,0,0,0.05
 ```
 
 A model with no known price is reported in `cost.unpriced_models` rather than silently

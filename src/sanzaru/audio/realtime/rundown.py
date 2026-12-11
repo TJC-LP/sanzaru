@@ -34,8 +34,8 @@ everything downstream, so this defaults to a strong model rather than a cheap on
 gpt-6.2-sol since #113 (was gpt-5.5, at 2.5x the input and 3x the output price):
 planned side by side on the same premise, it kept to the prompt's 3-4 points per
 act with concrete, single-sentence claims and a handoff that sets up the next
-act. Its tokens are not charged against `max_cost_usd` — only realtime audio
-and transcription are priced."""
+act. Its tokens are not charged against `max_cost_usd`, and neither is QC
+transcription: the ceiling counts realtime and Live audio only."""
 
 DEFAULT_ACTS = 4
 DEFAULT_TARGET_MINUTES = 12.0
