@@ -128,7 +128,7 @@ Two APIs are available for image generation:
 | `create_image` | Responses API | Iterative refinement with `previous_response_id` |
 
 **Images API** (gpt-image-2.6 default): Synchronous, returns immediately, no polling required, up to 4K output
-**Responses API** (gpt-6-astra by default): Async polling pattern, supports iterative refinement chains + `action` field, gpt-image-2.6 (or gpt-image-2) via tool_config
+**Responses API** (gpt-6-astra by default): Async polling pattern, supports iterative refinement chains + `action` field, gpt-image-2.6 (or gpt-image-2, which shuts down 2027-02-10) via tool_config
 
 ---
 

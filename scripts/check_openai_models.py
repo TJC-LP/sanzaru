@@ -8,17 +8,20 @@ every OpenAI-looking model id in the source tree and flags
 - ids the account no longer lists (shut down, or never an OpenAI model), and
 - ids that carry a `shutdown_date`, with the date.
 
-Only string literals are scanned in Python files (comments and docstrings
-record history, such as which model a rule was measured on), plus the whole of
-any Markdown/JSON/TOML file. A name that is only a prefix of a served model
-("gpt-image-2.5" for "gpt-image-2.5-flare") counts as present: those are family
-labels in prose. `ACKNOWLEDGED` lists ids that are named on purpose to tell
-callers they are gone.
+Only string literals are scanned in Python files (comments and docstrings,
+including the bare strings documenting an attribute, record history, such as
+which model a rule was measured on), plus the whole of any Markdown/JSON/TOML
+file. `FAMILY_LABELS` are prose labels ("gpt-image-2.5" for
+"gpt-image-2.5-flare"), present while any served id starts with them; every
+other name must be served exactly, because a real id is often a prefix of its
+successor (gpt-image-2 of gpt-image-2.5-flare) and would otherwise never be
+reported gone. `ACKNOWLEDGED` lists ids that are named on purpose to tell
+callers they are gone, or that are kept on purpose so old callers still work.
 
 Read-only; needs OPENAI_API_KEY. Exit status is 1 when anything is flagged, so
 it can gate a release checklist.
 
-    uv run python scripts/check_openai_models.py [--src src]
+    uv run python scripts/check_openai_models.py [--src <repo>/src]
 """
 
 import argparse
@@ -54,18 +57,34 @@ ACKNOWLEDGED = {
     "gpt-image-1-mini",
     "gpt-image-1.5",
     "gpt-4o",  # "gpt-4o models" in help text means the gpt-4o-*-transcribe ids
+    # /v1/audio/speech ids (shut down 2027-01-06), still accepted and mapped to
+    # the Realtime model so saved calls and scripts keep rendering (#112).
+    "gpt-4o-mini-tts",
+    "gpt-4o-mini-tts-2025-12-15",
+    "tts-1",
+    "tts-1-hd",
+}
+
+# Prose names for a family of served ids, never sent to the API themselves.
+FAMILY_LABELS = {
+    "gpt-5.6",
+    "gpt-image-2.5",
+    "gpt-image-2.6",
+    "gpt-live",
 }
 
 
 def _string_literals(source: str) -> list[str]:
-    """Every string constant in `source` except docstrings."""
+    """Every string constant in `source` except docstrings.
+
+    Any bare string statement counts as one, not only the first in a body: the
+    string under an attribute documents it, and is never a value.
+    """
     tree = ast.parse(source)
     docstrings: set[int] = set()
     for node in ast.walk(tree):
-        if isinstance(node, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef) and node.body:
-            first = node.body[0]
-            if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant):
-                docstrings.add(id(first.value))
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+            docstrings.add(id(node.value))
     return [
         node.value
         for node in ast.walk(tree)
@@ -102,8 +121,13 @@ def fetch_models(api_key: str) -> dict[str, str | None]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--src", default="src", type=Path, help="tree to scan (default: src)")
+    default_src = Path(__file__).resolve().parents[1] / "src"
+    parser.add_argument("--src", default=default_src, type=Path, help=f"tree to scan (default: {default_src})")
     args = parser.parse_args()
+    if not args.src.is_dir():
+        # An empty scan would print OK.
+        print(f"{args.src} is not a directory", file=sys.stderr)
+        return 2
 
     api_key = os.environ.get("OPENAI_API_KEY")
     if not api_key:
@@ -119,7 +143,7 @@ def main() -> int:
         if model in served:
             if served[model]:
                 dated.append((model, served[model] or ""))
-        elif not any(candidate.startswith(model) for candidate in served):
+        elif model not in FAMILY_LABELS or not any(candidate.startswith(model) for candidate in served):
             missing.append(model)
 
     for model in missing:

@@ -8,6 +8,7 @@ GET /v1/models which ids are gone or have a shutdown date.
 """
 
 from pathlib import Path
+from typing import get_args
 
 import pytest
 
@@ -35,6 +36,7 @@ PLUGIN_SKILLS = Path(__file__).resolve().parents[2] / "plugin" / "skills"
 def test_no_choice_list_offers_a_shut_down_model(model):
     offered = [
         *constants.AUDIO_CHAT_MODELS,
+        *get_args(constants.AudioChatModel),  # chat_with_audio's MCP enum
         *constants.TRANSCRIPTION_MODELS,
         *cli_audio._AUDIO_CHAT_MODELS,
         *cli_audio._TRANSCRIBE_MODELS,
@@ -47,6 +49,8 @@ def test_no_choice_list_offers_a_shut_down_model(model):
 def test_tool_descriptions_only_name_shut_down_image_models_to_say_they_are_gone():
     """The one sentence allowed to name them is the one that says the API rejects them."""
     for name in dir(descriptions):
+        if name.startswith("__"):
+            continue  # __file__ is a path, and worktree paths carry branch names
         text = getattr(descriptions, name)
         if not isinstance(text, str):
             continue
