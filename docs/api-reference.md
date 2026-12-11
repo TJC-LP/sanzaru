@@ -128,7 +128,7 @@ Two APIs are available for image generation:
 | `create_image` | Responses API | Iterative refinement with `previous_response_id` |
 
 **Images API** (gpt-image-2.6 default): Synchronous, returns immediately, no polling required, up to 4K output
-**Responses API** (gpt-6-astra by default): Async polling pattern, supports iterative refinement chains + `action` field, gpt-image-2.6 (or gpt-image-2, which shuts down 2027-02-10) via tool_config
+**Responses API** (gpt-6-astra by default): Async polling pattern, supports iterative refinement chains + `action` field, gpt-image-2.6 (or gpt-image-2) via tool_config
 
 ---
 
@@ -137,16 +137,16 @@ Generate images using OpenAI's Images API with gpt-image-2.6-flare (default). **
 
 **Key advantages:**
 - Synchronous - returns immediately (no polling)
-- gpt-image-2.6-flare / gpt-image-2.6-sunburst - state-of-the-art, transparent backgrounds, `xhigh`/`max` quality, up to 4K output; gpt-image-2.5 - previous generation, same capabilities
+- gpt-image-2.6-flare / gpt-image-2.6-sunburst - state-of-the-art, transparent backgrounds, `xhigh`/`max` quality, up to 4K output; gpt-image-2 - previous flagship (~99% text accuracy)
 - Token usage tracking for cost monitoring
 - Accepts thousands of valid resolutions (not just the documented presets)
 
 **Parameters:**
 - `prompt` (string, required): Text description of the image (max 32k chars)
-- `model` (string, optional): Model - `"gpt-image-2.6-flare"` (default, recommended), `"gpt-image-2.6-sunburst"`, `"gpt-image-2.5-flare"`, `"gpt-image-2.5-sunburst"`, `"gpt-image-2"` (shuts down 2027-02-10)
+- `model` (string, optional): Model - `"gpt-image-2.6-flare"` (default, recommended), `"gpt-image-2.6-sunburst"`, `"gpt-image-2.5-flare"`, `"gpt-image-2.5-sunburst"`, `"gpt-image-2"`, `"gpt-image-1.5"`, `"gpt-image-1"`, `"gpt-image-1-mini"`, `"dall-e-3"`, `"dall-e-2"`
 - `size` (string, optional): Dimensions - `"auto"` (default), `"1024x1024"`, `"1536x1024"`, `"1024x1536"`, plus gpt-image-2.6/gpt-image-2 sizes `"2048x2048"`, `"2048x1152"`, `"3840x2160"`, `"2160x3840"`
-- `quality` (string, optional): Quality - `"auto"` (default), `"low"`, `"medium"`, `"high"`; `"xhigh"`, `"max"` on gpt-image-2.6 and 2.5
-- `background` (string, optional): Background - `"auto"` (default), `"transparent"` (gpt-image-2.6 and 2.5 with png/webp; NOT supported on gpt-image-2), `"opaque"`
+- `quality` (string, optional): Quality - `"auto"` (default), `"low"`, `"medium"`, `"high"`
+- `background` (string, optional): Background - `"auto"` (default), `"transparent"` (NOT supported on gpt-image-2; fine on gpt-image-2.6 — use gpt-image-1.5), `"opaque"`
 - `output_format` (string, optional): Format - `"png"` (default), `"jpeg"`, `"webp"`
 - `moderation` (string, optional): Content moderation - `"auto"` (default), `"low"`
 - `filename` (string, optional): Custom output filename (auto-generated if omitted)
@@ -176,14 +176,15 @@ result = generate_image(
 # Transparent background for icons (the default gpt-image-2.6 model supports it)
 result = generate_image(
     prompt="product icon, clean design",
+    model="gpt-image-1.5",
     background="transparent",
     output_format="png"
 )
 
-# Fast draft
+# Fast generation with mini model
 result = generate_image(
     prompt="quick sketch of a cat",
-    quality="low"
+    model="gpt-image-1-mini"
 )
 ```
 
@@ -201,13 +202,13 @@ Edit existing images using OpenAI's Images API with gpt-image-2.6-sunburst (defa
 **Parameters:**
 - `prompt` (string, required): Description of desired edits (max 32k chars)
 - `input_images` (array, required): List of image filenames from `IMAGE_PATH` (1-16 images)
-- `model` (string, optional): Model - `"gpt-image-2.6-sunburst"` (default), `"gpt-image-2.6-flare"`, `"gpt-image-2.5-sunburst"`, `"gpt-image-2.5-flare"`, `"gpt-image-2"` (shuts down 2027-02-10)
+- `model` (string, optional): Model - `"gpt-image-2.6-sunburst"` (default), `"gpt-image-2.6-flare"`, `"gpt-image-2.5-sunburst"`, `"gpt-image-2.5-flare"`, `"gpt-image-2"`, `"gpt-image-1.5"`, `"gpt-image-1"`, `"gpt-image-1-mini"`
 - `mask_filename` (string, optional): PNG mask with alpha channel for inpainting (transparent = edit, opaque = keep)
 - `size` (string, optional): Output dimensions - `"auto"` (default), `"1024x1024"`, `"1536x1024"`, `"1024x1536"`, plus gpt-image-2.6/gpt-image-2 sizes `"2048x2048"`, `"2048x1152"`, `"3840x2160"`, `"2160x3840"`
 - `quality` (string, optional): Quality - `"auto"` (default), `"low"`, `"medium"`, `"high"`
 - `background` (string, optional): Background - `"auto"` (default), `"transparent"` (NOT supported on gpt-image-2), `"opaque"`
 - `output_format` (string, optional): Format - `"png"` (default), `"jpeg"`, `"webp"`
-- `input_fidelity` (string, optional): No effect on any current model. gpt-image-2, 2.5 and 2.6 always process inputs at high fidelity and the API rejects the flag, so it is silently stripped. Accepted so existing calls keep working.
+- `input_fidelity` (string, optional): Fidelity to input - `"high"` (preserve faces/style) or `"low"` (more creative freedom). gpt-image-1 / gpt-image-1.5 only. Silently stripped for gpt-image-2, 2.5 and 2.6 (always high fidelity; the API rejects the flag).
 - `filename` (string, optional): Custom output filename
 
 **Returns:** ImageGenerateResult with `filename`, `size`, `format`, `model`, `usage`
@@ -233,10 +234,12 @@ result = edit_image(
     mask_filename="pool_mask.png"
 )
 
-# Face-preserving edit (inputs are always processed at high fidelity)
+# High-fidelity face preservation on gpt-image-1.5
 result = edit_image(
     prompt="change hair color to red",
     input_images=["portrait.jpg"],
+    model="gpt-image-1.5",
+    input_fidelity="high",
 )
 ```
 
@@ -245,7 +248,7 @@ result = edit_image(
 ### `create_image`
 Generate images using OpenAI's Responses API. Use for iterative refinement with `previous_response_id`.
 
-**Tip:** The image model defaults to gpt-image-2.6-flare; pin `"gpt-image-2.6-sunburst"` for precision edits. Transparent backgrounds work on the default. You can also pass `action: "generate"` / `"edit"` to force a mode when an image is in context (default `"auto"`).
+**Tip:** The image model defaults to gpt-image-2.6-flare; pin `"gpt-image-2.6-sunburst"` for precision edits. Use `"gpt-image-1.5"` when you need transparent backgrounds. You can also pass `action: "generate"` / `"edit"` to force a mode when an image is in context (default `"auto"`).
 
 **Parameters:**
 - `prompt` (string, required): Text description of image to generate
