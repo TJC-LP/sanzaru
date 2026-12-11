@@ -87,27 +87,31 @@ differences so listeners can distinguish speakers without visual cues.
 
 | Format | Speaker A | Speaker B | Notes |
 |--------|-----------|-----------|-------|
-| News / analysis | **ash** | **nova** | Ash: authoritative anchor; Nova: energetic reporter |
-| Technical deep-dive | **onyx** | **coral** | Onyx: measured, deep; Coral: enthusiastic |
-| Interview | **fable** | **alloy** | Fable: warm interviewer; Alloy: neutral subject |
+| News / analysis | **marin** | **ash** | Marin: polished anchor; Ash: authoritative analyst |
+| Technical deep-dive | **cedar** | **coral** | Cedar: measured, deep; Coral: enthusiastic |
+| Interview | **ballad** | **alloy** | Ballad: warm interviewer; Alloy: neutral subject |
 | Debate | **ash** | **shimmer** | Strong contrast between confident and smooth |
-| Narrative / documentary | **onyx** (narrator) | **fable** (subject) | Narrator separate from subject |
-| 3-way panel | **ash** + **nova** + **echo** | — | Good spread across pitch and energy |
+| Narrative / documentary | **cedar** (narrator) | **ballad** (subject) | Narrator separate from subject |
+| 3-way panel | **marin** + **ash** + **echo** | — | Good spread across pitch and energy |
 
 ### Voice Characteristics
 
 | Voice | Character | Best For |
 |-------|-----------|----------|
+| marin | OpenAI's best-quality voice | Hosts, anchors, lead speakers |
+| cedar | OpenAI's best-quality voice; deep, deliberate | Narrators, senior speakers |
 | ash | Authoritative, confident, measured | Hosts, anchors, lead speakers |
-| nova | Youthful, friendly, reactive | Co-hosts, interviewees, guests |
-| onyx | Deep, professional, deliberate | Narrators, senior speakers |
 | alloy | Neutral, balanced | All-purpose, interview subjects |
 | coral | Bright, energetic | Enthusiastic guests, segments requiring energy |
-| fable | Warm, engaging, storytelling | Narrative voiceover, interview moderators |
 | shimmer | Smooth, polished | Intros, sign-offs, guest experts |
-| ballad | Expressive, lyrical | Emotional or creative segments |
+| ballad | Expressive, lyrical | Narrative voiceover, interview moderators |
 | echo | Resonant, distinctive | Differentiated third voice in panel discussions |
 | sage | Calm, soothing | Closing segments, thoughtful commentary |
+| verse | Versatile, expressive | Creative segments |
+
+OpenAI's Realtime API, which reads OpenAI speech because `gpt-4o-mini-tts` shuts down on 2027-01-06,
+does not serve fable, nova or onyx; scripts that name them still render, mapped to ballad, marin and
+cedar.
 
 ### Speed Guidelines
 
@@ -186,7 +190,7 @@ on the last segment before the transition:
     {
       "id": "cohost",
       "name": "Sam",
-      "voice": "nova",
+      "voice": "marin",
       "speed": 1.05,
       "instructions": "Curious, energetic co-host. Slightly faster. Reactive.",
       "role": "cohost"

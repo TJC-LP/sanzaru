@@ -13,6 +13,7 @@ what the retry mutates.
 """
 
 import pytest
+from conftest import patch_openai_chunks
 from pydub import AudioSegment
 
 from sanzaru.storage.local import LocalStorageBackend
@@ -242,7 +243,7 @@ def podcast_env(mocker, tmp_path):
 
         mock_client = mocker.MagicMock()
         mock_client.audio.speech.create = mocker.AsyncMock(side_effect=fake_speech)
-        mocker.patch("sanzaru.audio.providers.openai_provider.get_client", return_value=mock_client)
+        patch_openai_chunks(mocker, mock_client.audio.speech.create)
 
         async def fake_transcribe(audio, filename, model=None):
             if failing_transcribe:

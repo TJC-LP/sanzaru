@@ -93,6 +93,12 @@ video = []  # No extra deps: the Higgsfield client is httpx (core); needs HF_KEY
 audio = [
   "pydub",
   "ffmpeg-python",
+  # The Realtime API transport. OpenAI text-to-speech runs on it now (#112), and
+  # so does simulate_podcast; it used to arrive only through the elevenlabs SDK,
+  # so an install without that extra could not open a session. Declared here
+  # rather than via openai[realtime], whose <16 cap would downgrade the 17.x
+  # elevenlabs resolves to and that the SDK runs on.
+  "websockets>=13",
   "async-lru>=2.0.5",
   "aioresult>=1.0.0",
   "audioop-lts; python_version >= '3.13'",

@@ -23,7 +23,6 @@ from typing import Literal, NoReturn, NotRequired, cast
 
 import anyio
 from aioresult import ResultCapture  # type: ignore[import-untyped]
-from openai.types.audio.speech_model import SpeechModel
 from pydantic import BaseModel, Field
 from pydub import AudioSegment  # type: ignore[import-untyped]
 from pydub.effects import normalize as pydub_normalize  # type: ignore[import-untyped]
@@ -38,7 +37,6 @@ from ..audio.constants import (
     PODCAST_TARGET_FRAME_RATE,
     RENDER_MODES,
     SAFE_AUDIO_EXTENSIONS,
-    ElevenLabsModel,
     PodcastRenderMode,
     TTSProviderName,
     safe_audio_format,
@@ -101,8 +99,9 @@ MAX_SEGMENTS = 2_000
 
 #: In-flight TTS requests per provider when neither `config.max_concurrency`
 #: nor the provider's own cap (`SANZARU_OPENAI_MAX_CONCURRENCY`, ElevenLabs'
-#: tier table) says otherwise. The OpenAI provider reports 0 — no cap of its
-#: own — and the fan-out used to read that as "unbounded": every segment *and*
+#: tier table) says otherwise. The OpenAI provider used to report 0 — no cap of
+#: its own (it reports 8 Realtime sessions now, unless that variable is set to
+#: 0) — and the fan-out read that as "unbounded": every segment *and*
 #: every 4,000-character chunk of it went out at once, sharing one limiter that
 #: was `None`, so one accepted script could open ~20,000 sockets and exhaust
 #: file descriptors for every other session on the server (CWE-770). 32 keeps
@@ -1176,7 +1175,7 @@ def _build_pause_list(units: list[RenderUnit], segments: list[Segment], default_
 
 async def generate_podcast(
     script: PodcastScript,
-    model: SpeechModel | ElevenLabsModel = "gpt-4o-mini-tts",
+    model: str | None = None,
     provider: TTSProviderName = "openai",
     filename: str | None = None,
     verify: bool = False,
@@ -1186,9 +1185,10 @@ async def generate_podcast(
     Args:
         script: The podcast script. Speakers may each pick their own provider,
             so one episode can mix OpenAI and ElevenLabs voices.
-        model: Default model for the speakers whose provider it belongs to.
-            Speakers on the other provider fall back to that provider's default
-            unless they set their own `model`.
+        model: Default model for the speakers whose provider it belongs to;
+            None means each provider's own default. Speakers on the other
+            provider fall back to that provider's default unless they set their
+            own `model`.
         provider: Episode-wide default provider, itself overridden by
             `config.provider` and then by each speaker's `provider`.
         filename: Name to write the episode under, mirroring
@@ -1238,7 +1238,7 @@ async def generate_podcast(
     # running event loop. The same limiter is passed down into synthesize_speech
     # so segment-level and chunk-level parallelism share one budget — which is
     # what ElevenLabs' concurrency cap actually counts. A provider that reports
-    # 0 (OpenAI, unless SANZARU_OPENAI_MAX_CONCURRENCY says otherwise) gets the
+    # 0 (OpenAI with SANZARU_OPENAI_MAX_CONCURRENCY=0) gets the
     # podcast default rather than no limiter at all: this fan-out is the one
     # place a single call can open thousands of connections.
     override = config.get("max_concurrency")

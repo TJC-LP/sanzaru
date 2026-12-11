@@ -70,6 +70,8 @@ A **stateless**, lightweight **MCP** server **and agent CLI** that wraps **Higgs
 ## Requirements
 - Python 3.11+ (tested through 3.15 and 3.15t)
 - `OPENAI_API_KEY` for images, audio and podcasts
+- `ffmpeg` on PATH for audio: format conversion, long-text and podcast stitching, and all OpenAI
+  speech (the Realtime API returns raw PCM, which sanzaru encodes to mp3)
 - `HF_KEY` for video — a Higgsfield **API** key (`key_id:key_secret`) from the API console. The API is
   prepaid and billed separately from a Higgsfield app/CLI subscription; the video tools register only when it is set
 
@@ -300,7 +302,7 @@ analysis = chat_with_audio(
 generate_podcast(script={
     "title": "AI Weekly",
     "speakers": [
-        {"id": "host", "name": "Alex", "voice": "nova"},
+        {"id": "host", "name": "Alex", "voice": "marin"},
         {"id": "guest", "name": "Sam", "voice": "echo"}
     ],
     "segments": [

@@ -41,8 +41,12 @@ _AUDIO_DEP_MESSAGE = "audio commands require optional dependencies — install w
 # Literal lists, not imports from sanzaru.audio.constants: importing sanzaru.cli
 # must not pull in openai/pydantic (see tests/cli/test_root.py). Drift from the
 # constants is caught by tests/cli/test_model_lists.py instead.
-_VOICES = ["alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer"]
-_TTS_MODELS = ["gpt-4o-mini-tts", "tts-1", "tts-1-hd"]
+_VOICES = ["alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse", "marin", "cedar"]
+# Retired speech-endpoint names: still accepted, and mapped by the provider with
+# a warning (fable->ballad, nova->marin, onyx->cedar; models -> the default).
+_LEGACY_VOICES = ["fable", "nova", "onyx"]
+_TTS_MODELS = ["gpt-realtime-2.1-mini", "gpt-realtime-2.1"]
+_LEGACY_TTS_MODELS = ["gpt-4o-mini-tts", "gpt-4o-mini-tts-2025-12-15", "tts-1", "tts-1-hd"]
 _ELEVENLABS_MODELS = [
     "eleven_v4",
     "eleven_v4_turbo",
@@ -122,6 +126,8 @@ def resolve_tts_model(provider: str, model: str | None) -> str:
     allowed = _ELEVENLABS_MODELS if provider == "elevenlabs" else _TTS_MODELS
     if model is None:
         return allowed[0]
+    if provider != "elevenlabs" and model in _LEGACY_TTS_MODELS:
+        return model
     if model not in allowed:
         raise CLIError(
             "usage",
@@ -147,7 +153,7 @@ def resolve_tts_voice(provider: str, voice: str | None) -> str:
         return voice.strip()
     if voice is None:
         return "alloy"
-    if voice not in _VOICES:
+    if voice not in _VOICES and voice not in _LEGACY_VOICES:
         raise CLIError(
             "usage",
             f"--voice {voice!r} is not an OpenAI voice; choose one of: {', '.join(_VOICES)}",
@@ -427,7 +433,7 @@ async def audio_align(file: str, text: str, output: str | None) -> int:
 @click.option(
     "--model",
     default=None,
-    help=f"openai: {', '.join(_TTS_MODELS)} [default: gpt-4o-mini-tts]  |  "
+    help=f"openai: {', '.join(_TTS_MODELS)} [default: {_TTS_MODELS[0]}]  |  "
     f"elevenlabs: {', '.join(_ELEVENLABS_MODELS)} [default: {_ELEVENLABS_DEFAULT}]",
 )
 @click.option(
@@ -436,7 +442,13 @@ async def audio_align(file: str, text: str, output: str | None) -> int:
     help=f"openai: {', '.join(_VOICES)} [default: alloy]  |  elevenlabs: a voice id (required)",
 )
 @click.option("--instructions", default=None, help="Speech style: tonality, accent, pacing (OpenAI only).")
-@click.option("--speed", type=click.FloatRange(0.25, 4.0), default=1.0, show_default=True)
+@click.option(
+    "--speed",
+    type=click.FloatRange(0.25, 1.5),
+    default=1.0,
+    show_default=True,
+    help="openai: 0.25-1.5  |  elevenlabs: 0.7-1.2 (refused on v3/v4, which ignore it)",
+)
 @click.option(
     "--voice-settings",
     default=None,
@@ -473,6 +485,11 @@ async def audio_speak(
     """Text-to-speech. TEXT is inline, @file, or - (stdin); long text auto-chunks.
 
     \b
+    OpenAI notes: speech is read by gpt-realtime-2.1-mini on the Realtime API (OpenAI
+    shuts down its speech-endpoint models on 2027-01-06), and needs ffmpeg to encode mp3.
+    --speed is 0.25-1.5, and the old voices fable, nova and onyx map to ballad, marin and
+    cedar.
+    \b
     ElevenLabs notes: --voice is a voice id from your library, --speed must be
     0.7-1.2 (and v3/v4 models ignore it, so it is refused), and --instructions is ignored —
     use inline audio tags such as [whispers] in the text instead.
@@ -481,9 +498,7 @@ async def audio_speak(
         from ..tools import audio as audio_tools
     except ImportError as exc:
         raise _audio_dep_error(exc) from exc
-    from openai.types.audio.speech_model import SpeechModel
-
-    from ..audio.constants import TTSProviderName, TTSVoice
+    from ..audio.constants import OpenAITTSModel, TTSProviderName, TTSVoice
     from ..audio.providers import VoiceSettingsDict
 
     resolved_model = resolve_tts_model(provider, model)
@@ -500,7 +515,7 @@ async def audio_speak(
     started = time.monotonic()
     result = await audio_tools.create_audio(
         text_prompt=text_content,
-        model=cast(SpeechModel, resolved_model),
+        model=cast(OpenAITTSModel, resolved_model),
         voice=cast(TTSVoice, resolved_voice),
         instructions=instructions,
         speed=speed,

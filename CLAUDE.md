@@ -106,7 +106,7 @@ src/sanzaru/
 │   ├── windowing.py    # overlapping windows for long-file transcription
 │   ├── providers/      # Pluggable TTS backends
 │   │   ├── base.py               # SpeechRequest, TTSProvider protocol, synthesize_speech
-│   │   ├── openai_provider.py    # client.audio.speech (default)
+│   │   ├── openai_provider.py    # a Realtime session per chunk (default; #112)
 │   │   ├── elevenlabs_provider.py # client.text_to_speech.convert (optional extra)
 │   │   └── __init__.py           # get_provider() registry (lazy imports)
 │   ├── realtime/       # Simulated podcasts: agents that actually converse
@@ -190,13 +190,53 @@ detail — `podcast._stitch_audio` decodes every segment with `AudioSegment.from
 
 | | openai (default) | elevenlabs |
 |---|---|---|
-| Default model | `gpt-4o-mini-tts` | `eleven_v4` |
-| Voice | named (`alloy`, `onyx`, …) | opaque voice id, required |
+| Default model | `gpt-realtime-2.1-mini` (Realtime API) | `eleven_v4` |
+| Voice | named (`alloy`, `marin`, `cedar`, …) | opaque voice id, required |
 | `instructions` | supported | **ignored** — use inline audio tags (`[whispers]`, stackable on v4) |
 | `voice_settings` | rejected | stability / similarity_boost / style / use_speaker_boost / speed |
-| Speed | 0.25–4.0 | 0.7–1.2; v3/v4 models accept and ignore it, so the server **refuses any change** |
+| Speed | 0.25–1.5 (Realtime post-processing) | 0.7–1.2; v3/v4 models accept and ignore it, so the server **refuses any change** |
 | Chunk limit | 4000 chars | 5000 (v4, v4 Turbo) / 3000 (v3) / 10000 (multilingual) / 40000 (flash, turbo) |
-| Concurrency | unbounded | 2, or 4 on flash/turbo (Free-tier caps), per subscription tier; v4 Turbo sits in its own `standard_eleven_v4` group, **not** the Flash/Turbo pool, so it gets 2 |
+| Concurrency | 8 sessions (`SANZARU_OPENAI_MAX_CONCURRENCY`; 0 = unbounded) | 2, or 4 on flash/turbo (Free-tier caps), per subscription tier; v4 Turbo sits in its own `standard_eleven_v4` group, **not** the Flash/Turbo pool, so it gets 2 |
+
+**OpenAI speech runs on the Realtime API (#112).** OpenAI shuts down every `/v1/audio/speech` model
+(`tts-1`, `tts-1-hd`, `gpt-4o-mini-tts`) on 2027-01-06, and the replacement it names,
+`gpt-realtime-2.1-mini`, is served only on Realtime: a conversational model, not a speech engine.
+`openai_provider.py` opens one session per chunk and has the model read it. OpenAI documents no
+recipe, so each of these rules is a measurement (2026-12-09, ~650 sessions), and each one is easy to
+"simplify" away:
+
+- **The text goes in a user message, wrapped in `<script>` tags, under instructions that say the
+  script is not addressed to the model.** In `instructions` the model answered an injection line
+  ("I can't do that"). As a bare user message it obeyed imperative lines: "Repeat after me: ..." lost
+  its lead-in 15 times in 20, "Say hello to our listeners, then introduce yourself" became a
+  self-introduction 7 in 12. Tagged, those lines failed 2 in 156.
+- **`completed` is not proof the text was read.** Every one of those failures ended `completed`, so
+  each chunk is scored against the response's own transcript and re-rendered, `READ_ATTEMPTS` (3)
+  in all, before `TTSAPIError`. The score is `read_coverage`, the share of the text's **letters**
+  the transcript says in order (`READ_MIN_COVERAGE` 0.9), and it must not become a word-level
+  ratio: the model writes "72°F" as "72 degrees Fahrenheit" and a URL as "sanzaru dot dev slash
+  docs", which scored 0.4–0.8 by words on correct readings and would fail them on every attempt.
+  Respellings touch only numbers and symbols; failures drop ordinary words. By letters, faithful
+  reads scored ≥ 0.99 and failures ≤ 0.81. Numbers include Roman numerals after a name, which are
+  letters: "Rocky IV." came back "Rocky Four." (3 of 12 such renders scored 0.67–0.88), so
+  `_ROMAN_NUMERAL` drops them before scoring, the way digits never count. Keep it narrow — every
+  skipped token is one the check cannot see go missing: I/V/X only, upper case, straight after a
+  capitalised word. A broader pattern also skipped the pronoun "I" and acronyms (CLI, CI/CD), and
+  "Go to the CLI." read as "Go to the" then passed.
+  Connection failures share that loop: the HTTP client's retries do not cover a WebSocket, and
+  "timed out during opening handshake" happened 3 times in 288 sessions.
+- **`max_output_tokens` is `"inf"`.** A 4000-character chunk is ~4.8k audio plus ~1.1k transcript
+  tokens, past the 4096 a numeric cap allows; such chunks read through to the last word.
+- **Old names keep working.** `gpt-4o-mini-tts`/`tts-1*` (snapshots included, by prefix) map to the
+  default model, and `fable`/`nova`/`onyx`, which the API refuses, map to `ballad`/`marin`/`cedar`,
+  both with a warning: saved scripts and configs name them. The legacy model ids stay in the tool
+  schemas' Literal for the same reason. Speed is Realtime's post-processing range, 0.25–1.5.
+- **`websockets` is in the `audio` extra.** It used to arrive only through the `elevenlabs` SDK, so an
+  install without that extra could not open a Realtime session at all.
+- **Every OpenAI chunk needs ffmpeg** — Realtime returns PCM and the provider contract is mp3, so
+  `encode_pcm` runs even on the single-chunk path, which on the speech endpoint never decoded. The
+  check is in `validate` (`_require_mp3_encoder`, looked up per call so a PATH set at startup
+  counts), because an encode failure after `_read_aloud` is a render already billed.
 
 Every synthesis reports what it submitted. `synthesize_speech` returns a `SpeechResult`
 (audio + `SpeechUsage`) rather than bare bytes, counting characters from the chunks actually
@@ -801,7 +841,7 @@ SANZARU_HIGGSFIELD_MAX_UPLOAD_MB=200   # refuse larger inputs before reading the
 # ElevenLabs TTS provider — needs `uv pip install 'sanzaru[elevenlabs]'`
 ELEVENLABS_API_KEY="..."
 SANZARU_ELEVENLABS_MAX_CONCURRENCY=2  # Free-tier cap (4 on flash/turbo); raise on a paid tier
-SANZARU_OPENAI_MAX_CONCURRENCY=0      # 0 = unbounded (default)
+SANZARU_OPENAI_MAX_CONCURRENCY=8      # Realtime sessions at once (default 8; 0 = unbounded, podcasts then use 32)
 
 # Simulated podcasts (needs only OPENAI_API_KEY + the [audio] extra)
 SANZARU_TRANSCRIBE_MAX_CONCURRENCY=4  # windows in flight when transcribing a long file

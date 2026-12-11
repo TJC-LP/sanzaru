@@ -6,6 +6,7 @@ import subprocess
 import sys
 
 import pytest
+from conftest import patch_openai_chunks
 
 from sanzaru.audio.services import TTSService
 from sanzaru.storage.local import LocalStorageBackend
@@ -26,7 +27,7 @@ def openai_client(mocker):
     response.content = b"FAKE_MP3"
     client = mocker.MagicMock()
     client.audio.speech.create = mocker.AsyncMock(return_value=response)
-    mocker.patch("sanzaru.audio.providers.openai_provider.get_client", return_value=client)
+    patch_openai_chunks(mocker, client.audio.speech.create)
     return client
 
 
@@ -35,7 +36,7 @@ async def test_instructions_reach_the_openai_api(openai_client, storage):
     """Regression: create_speech accepted `instructions` and silently dropped it.
 
     It was in the signature, documented, and threaded from both the MCP tool and
-    the CLI, but never passed to client.audio.speech.create.
+    the CLI, but never passed to the API.
     """
     await TTSService().create_speech(
         text_prompt="Hello there",
@@ -45,17 +46,14 @@ async def test_instructions_reach_the_openai_api(openai_client, storage):
 
     kwargs = openai_client.audio.speech.create.call_args.kwargs
     assert kwargs["instructions"] == "Speak slowly and warmly"
-    assert kwargs["response_format"] == "mp3"
 
 
 @pytest.mark.anyio
 async def test_omits_instructions_when_none(openai_client, storage):
-    from openai._types import Omit
-
     await TTSService().create_speech(text_prompt="Hello", output_filename="out.mp3")
 
     kwargs = openai_client.audio.speech.create.call_args.kwargs
-    assert isinstance(kwargs["instructions"], Omit)
+    assert kwargs["instructions"] is None
 
 
 @pytest.mark.anyio
@@ -63,7 +61,7 @@ async def test_openai_defaults_are_unchanged(openai_client, storage):
     await TTSService().create_speech(text_prompt="Hello", output_filename="out.mp3")
 
     kwargs = openai_client.audio.speech.create.call_args.kwargs
-    assert kwargs["model"] == "gpt-4o-mini-tts"
+    assert kwargs["model"] == "gpt-realtime-2.1-mini"
     assert kwargs["voice"] == "alloy"
     assert kwargs["speed"] == 1.0
 
@@ -180,7 +178,7 @@ async def test_tool_openai_defaults_are_unchanged(openai_client, storage):
     await create_audio(text_prompt="Hello")
 
     kwargs = openai_client.audio.speech.create.call_args.kwargs
-    assert kwargs["model"] == "gpt-4o-mini-tts"
+    assert kwargs["model"] == "gpt-realtime-2.1-mini"
     assert kwargs["voice"] == "alloy"
 
 

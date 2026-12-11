@@ -13,13 +13,14 @@ Migrated from mcp-server-whisper v1.1.0 by Richie Caputo (MIT license).
 from typing import Literal
 
 from openai.types import AudioModel, AudioResponseFormat
-from openai.types.audio.speech_model import SpeechModel
 
 from ..audio.constants import (
     DEFAULT_AUDIO_CHAT_MODEL,
     AudioChatModel,
     ElevenLabsModel,
     EnhancementType,
+    LegacyOpenAITTSModel,
+    OpenAITTSModel,
     SortBy,
     SupportedChatWithAudioFormat,
     TTSProviderName,
@@ -249,9 +250,9 @@ async def transcribe_with_enhancement(
 async def create_audio(
     text_prompt: str,
     # None, not the OpenAI defaults: these flow straight into the selected
-    # provider's resolve_model/resolve_voice, and "gpt-4o-mini-tts"/"alloy" are
-    # rejected by (or meaningless to) ElevenLabs.
-    model: SpeechModel | ElevenLabsModel | None = None,
+    # provider's resolve_model/resolve_voice, and OpenAI model and voice names
+    # are rejected by (or meaningless to) ElevenLabs.
+    model: OpenAITTSModel | ElevenLabsModel | LegacyOpenAITTSModel | None = None,
     voice: TTSVoice | str | None = None,
     instructions: str | None = None,
     speed: float = 1.0,
@@ -267,15 +268,19 @@ async def create_audio(
     Args:
         text_prompt: Text to convert to speech
         model: TTS model, defaulting to the provider's own default. OpenAI:
-            gpt-4o-mini-tts (default), tts-1, tts-1-hd. ElevenLabs: eleven_v3 (default),
-            eleven_multilingual_v2, eleven_flash_v2_5, eleven_turbo_v2_5
-        voice: OpenAI named voice (alloy — the default, ash, ballad, coral, echo, fable,
-            nova, onyx, sage, shimmer) or an ElevenLabs voice id, which has no default
+            gpt-realtime-2.1-mini (default) or gpt-realtime-2.1, read through the
+            Realtime API; the retired speech-endpoint names (gpt-4o-mini-tts,
+            tts-1, tts-1-hd) map to the default with a warning. ElevenLabs:
+            eleven_v4 (default), eleven_v4_turbo, eleven_v3, eleven_multilingual_v2,
+            eleven_flash_v2_5, eleven_turbo_v2_5
+        voice: OpenAI named voice (alloy — the default, ash, ballad, coral, echo, sage,
+            shimmer, verse, marin, cedar; fable, nova and onyx map to ballad, marin
+            and cedar) or an ElevenLabs voice id, which has no default
         instructions: Optional speech-style direction (tonality, accent, etc.).
             OpenAI-only — ElevenLabs ignores it; use inline audio tags such as
-            [whispers] in the text with eleven_v3 instead
-        speed: Speech speed. 0.25-4.0 on OpenAI, 0.7-1.2 on ElevenLabs, and
-            unsupported by eleven_v3
+            [whispers] in the text with eleven_v4 instead
+        speed: Speech speed. 0.25-1.5 on OpenAI, 0.7-1.2 on ElevenLabs, and
+            ignored (so refused) by eleven_v3 and v4
         output_file_name: Optional custom name for output file
         provider: "openai" (default) or "elevenlabs"
         voice_settings: ElevenLabs voice tuning (stability, similarity_boost, style,

@@ -78,7 +78,7 @@ wait_for([resp3.id], download=True)
 # Generate speech
 create_audio(
     text_prompt="Welcome to our product demo. Today we'll explore...",
-    voice="onyx",
+    voice="cedar",
     instructions="Professional, confident tone. Slightly slower pace.",
     output_filename="demo_intro.mp3"
 )
@@ -90,19 +90,24 @@ view_media(media_type="audio", filename="demo_intro.mp3")
 **Available voices:**
 | Voice | Character |
 |-------|-----------|
+| marin, cedar | OpenAI's best-quality voices |
 | alloy | Neutral, balanced (default) |
 | ash | Authoritative, confident |
 | ballad | Warm, expressive |
 | coral | Bright, energetic |
 | echo | Deep, resonant |
-| nova | Youthful, friendly |
-| onyx | Professional, clear |
 | sage | Calm, soothing |
 | shimmer | Smooth, polished |
+| verse | Versatile, expressive |
+
+fable, nova and onyx are retired (OpenAI's Realtime API does not serve them); they still work and map
+to ballad, marin and cedar.
 
 **Tips:**
+- OpenAI speech is read by `gpt-realtime-2.1-mini` on the Realtime API (the default; OpenAI shuts down
+  `gpt-4o-mini-tts` and `tts-1` on 2027-01-06)
 - Use `instructions` for style guidance ("British accent", "whispered", "excited")
-- Use `speed` (0.25-4.0) for pacing control
+- Use `speed` (0.25-1.5) for pacing control
 - Long text is auto-chunked (no length limit)
 
 ## Workflow 4: Image Editing + Composition

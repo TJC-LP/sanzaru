@@ -25,6 +25,31 @@ def clean_realtime_env(monkeypatch):
         monkeypatch.delenv(name, raising=False)
 
 
+def patch_openai_chunks(mocker, create):
+    """Route each chunk the OpenAI provider would read to `create` (#112).
+
+    The provider renders a chunk on its own Realtime session now. Orchestration
+    tests (podcasts, the TTS service) only care what each chunk asked for, so
+    `create` receives it as keyword arguments - `input`, `model`, `voice`,
+    `speed`, `instructions` - and returns an object whose `.content` is that
+    chunk's mp3. `validate` still runs first, in `synthesize_speech`. The
+    Realtime protocol itself is covered by test_openai_realtime_tts.py.
+    """
+    from sanzaru.audio.providers.openai_provider import OpenAITTSProvider
+
+    async def synthesize_chunk(self, request):
+        response = await create(
+            input=request.text,
+            model=request.model,
+            voice=request.voice,
+            speed=request.speed,
+            instructions=request.instructions,
+        )
+        return response.content
+
+    mocker.patch.object(OpenAITTSProvider, "synthesize_chunk", synthesize_chunk)
+
+
 class FakeElevenLabsTTS:
     """Stand-in for client.text_to_speech, recording every convert() call."""
 

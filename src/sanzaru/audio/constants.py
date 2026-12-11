@@ -8,7 +8,6 @@ from enum import StrEnum
 from typing import Literal
 
 from openai.types import AudioModel
-from openai.types.audio.speech_model import SpeechModel
 
 # Type Aliases
 SupportedChatWithAudioFormat = Literal["mp3", "wav"]
@@ -30,7 +29,10 @@ DEFAULT_AUDIO_CHAT_MODEL: AudioChatModel = "gpt-audio-1.5"
 DEFAULT_AUDIO_CHAT_PROMPT = "Describe this recording: what is said, how many speakers there are, and the tone."
 AUDIO_CHAT_EMPTY_ATTEMPTS = 2
 EnhancementType = Literal["detailed", "storytelling", "professional", "analytical"]
-TTSVoice = Literal["alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer"]
+# The voices the Realtime API serves (openai 3.60.0 `RealtimeAudioConfigOutput`,
+# and the API's own error on 2026-12-09). The retired speech endpoint also had
+# fable, nova and onyx; see LEGACY_OPENAI_VOICES.
+TTSVoice = Literal["alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse", "marin", "cedar"]
 
 # ---------- TTS providers ----------
 TTSProviderName = Literal["openai", "elevenlabs"]
@@ -38,12 +40,32 @@ ElevenLabsModel = Literal[
     "eleven_v4", "eleven_v4_turbo", "eleven_v3", "eleven_multilingual_v2", "eleven_flash_v2_5", "eleven_turbo_v2_5"
 ]
 
+# OpenAI shuts down every /v1/audio/speech model (tts-1, tts-1-hd, gpt-4o-mini-tts
+# and its snapshots) on 2027-01-06. The replacement OpenAI names,
+# gpt-realtime-2.1-mini, is served only on the Realtime API, so the "openai"
+# provider reads text aloud through a Realtime session (#112).
+OpenAITTSModel = Literal["gpt-realtime-2.1-mini", "gpt-realtime-2.1"]
+
 DEFAULT_TTS_PROVIDER: TTSProviderName = "openai"
-DEFAULT_OPENAI_TTS_MODEL: SpeechModel = "gpt-4o-mini-tts"
+DEFAULT_OPENAI_TTS_MODEL: OpenAITTSModel = "gpt-realtime-2.1-mini"
 DEFAULT_OPENAI_VOICE: TTSVoice = "alloy"
 DEFAULT_ELEVENLABS_MODEL: ElevenLabsModel = "eleven_v4"
 
-OPENAI_TTS_MODELS: list[SpeechModel] = ["gpt-4o-mini-tts", "tts-1", "tts-1-hd"]
+OPENAI_TTS_MODELS: list[OpenAITTSModel] = ["gpt-realtime-2.1-mini", "gpt-realtime-2.1"]
+# Kept in the tool schemas so a saved call naming one still validates; the
+# provider maps each to DEFAULT_OPENAI_TTS_MODEL with a warning. Every id the
+# SDK's SpeechModel listed, so nothing main accepted is refused here.
+LegacyOpenAITTSModel = Literal["gpt-4o-mini-tts", "gpt-4o-mini-tts-2025-12-15", "tts-1", "tts-1-hd"]
+# Speech-endpoint model names that callers and saved scripts still carry. They
+# map to DEFAULT_OPENAI_TTS_MODEL with a warning instead of failing, so an
+# existing config keeps rendering. Matched as prefixes to catch dated snapshots
+# (gpt-4o-mini-tts-2025-12-15, tts-1-hd-1106).
+LEGACY_OPENAI_TTS_MODEL_PREFIXES: tuple[str, ...] = ("gpt-4o-mini-tts", "tts-1")
+# Speech-endpoint voices the Realtime API refuses ("Invalid value: 'onyx'",
+# 2026-12-09), mapped to the nearest Realtime voice by register so a saved
+# podcast script keeps rendering: onyx was the deep male voice, nova the bright
+# female one, fable the expressive storyteller.
+LEGACY_OPENAI_VOICES: dict[str, TTSVoice] = {"onyx": "cedar", "nova": "marin", "fable": "ballad"}
 ELEVENLABS_MODELS: list[ElevenLabsModel] = [
     "eleven_v4",
     "eleven_v4_turbo",
@@ -112,13 +134,15 @@ ELEVENLABS_DIALOGUE_MAX_CHARS = 2000
 # voice_settings.
 MIN_DIALOGUE_SPEAKERS = 2
 
-# ElevenLabs speed lives in voice_settings and has a much narrower range than
-# OpenAI's 0.25-4.0. The v3 and v4 models accept a speed and ignore it.
+# ElevenLabs speed lives in voice_settings and has a narrower range than
+# OpenAI's. The v3 and v4 models accept a speed and ignore it.
 ELEVENLABS_SPEED_RANGE = (0.7, 1.2)
-OPENAI_SPEED_RANGE = (0.25, 4.0)
+# Realtime `audio.output.speed`, a post-processing step on the rendered audio.
+# The speech endpoint took 0.25-4.0; Realtime stops at 1.5 (openai 3.60.0).
+OPENAI_SPEED_RANGE = (0.25, 1.5)
 
 # Segments are decoded to this rate before stitching so a mixed-provider episode
-# (OpenAI mp3 is 24kHz, ElevenLabs mp3_44100_128 is 44.1kHz) is deterministic
+# (OpenAI audio is 24kHz, ElevenLabs mp3_44100_128 is 44.1kHz) is deterministic
 # regardless of segment order.
 PODCAST_TARGET_FRAME_RATE = 44100
 

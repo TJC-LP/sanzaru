@@ -1941,6 +1941,7 @@ all = [
     { name = "pydub" },
     { name = "starlette" },
     { name = "uvicorn" },
+    { name = "websockets" },
 ]
 audio = [
     { name = "aioresult" },
@@ -1948,6 +1949,7 @@ audio = [
     { name = "audioop-lts", marker = "python_full_version >= '3.13'" },
     { name = "ffmpeg-python" },
     { name = "pydub" },
+    { name = "websockets" },
 ]
 elevenlabs = [
     { name = "elevenlabs" },
@@ -1997,6 +1999,7 @@ requires-dist = [
     { name = "starlette", marker = "extra == 'mcp'", specifier = ">=0.27" },
     { name = "typing-extensions", specifier = ">=4.12.0" },
     { name = "uvicorn", marker = "extra == 'mcp'", specifier = ">=0.31.1" },
+    { name = "websockets", marker = "extra == 'audio'", specifier = ">=13" },
 ]
 provides-extras = ["mcp", "video", "audio", "image", "elevenlabs", "databricks", "all"]
 
