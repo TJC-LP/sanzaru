@@ -164,7 +164,11 @@ class TTSProvider(Protocol):
         ...
 
     def validate(self, request: SpeechRequest) -> None:
-        """Raise ValueError if the request is not satisfiable by this provider."""
+        """Raise ValueError if the request is not satisfiable by this provider.
+
+        May also raise RuntimeError/ImportError when a local dependency the
+        provider needs is missing (OpenAI: ffmpeg, to encode Realtime PCM), so
+        that surfaces before anything is billed."""
         ...
 
     async def synthesize_chunk(self, request: SpeechRequest) -> bytes:

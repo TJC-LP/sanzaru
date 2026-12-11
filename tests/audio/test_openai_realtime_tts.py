@@ -458,9 +458,34 @@ class TestReadCoverage:
         assert op.read_coverage("Chapter XII begins at dawn.", "XII.") < op.READ_MIN_COVERAGE
         assert op.read_coverage("Okay.", "Sure.") < op.READ_MIN_COVERAGE
 
-    def test_only_upper_case_roman_numerals_are_skipped(self):
-        """Lower-case list markers came back verbatim, and 'mix' or 'did' are words."""
-        assert op._letters(op._ROMAN_NUMERAL.sub(" ", "Section 4(b)(ii): I did mix the CD.")) == "sectionbiididmixthe"
+    @pytest.mark.parametrize(
+        ("text", "transcript"),
+        [
+            # A first, broader numeral pattern skipped every one of these tokens,
+            # so each of these failures scored 1.0 (re-review of #118).
+            ("Go to the CLI.", "Go to the"),
+            ("I do.", "Do."),
+            ("I know.", "You know what?"),
+            ("CI/CD matters.", "matters."),
+            ("CLI?", "Sure, what about it?"),
+            ("MIX!", "Okay, let's go."),
+            ("VIII.", "Hello there."),
+            ("Install the GitHub CLI now.", "Install the GitHub now."),
+        ],
+    )
+    def test_the_pronoun_and_acronyms_are_still_scored(self, text, transcript):
+        assert op.read_coverage(text, transcript) < op.READ_MIN_COVERAGE
+
+    def test_which_tokens_count_as_numerals(self):
+        def kept(text: str) -> str:
+            return op._letters(op._ROMAN_NUMERAL.sub(r"\1", text))
+
+        assert kept("Henry VIII and Louis XIV met in World War II.") == "henryandlouismetinworldwar"
+        assert kept("Then I left.") == "thenleft"  # one letter, after a capitalised word
+        assert kept("I did mix the CD on Super Bowl LVIII.") == "ididmixthecdonsuperbowllviii"
+        assert kept("Section 4(b)(ii) applies.") == "sectionbiiapplies"
+        assert kept("Henry Ⅷ.") == "henryviii"  # U+2167 only folds to VIII after the pattern here
+        assert op.read_coverage("Henry Ⅷ.", "Henry the Eighth.") == 1.0
 
     def test_a_text_without_letters_has_nothing_to_check(self):
         assert op.read_coverage("123, 456!", "one hundred twenty-three") == 1.0

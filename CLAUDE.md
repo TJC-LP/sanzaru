@@ -217,9 +217,12 @@ recipe, so each of these rules is a measurement (2026-12-09, ~650 sessions), and
   ratio: the model writes "72°F" as "72 degrees Fahrenheit" and a URL as "sanzaru dot dev slash
   docs", which scored 0.4–0.8 by words on correct readings and would fail them on every attempt.
   Respellings touch only numbers and symbols; failures drop ordinary words. By letters, faithful
-  reads scored ≥ 0.99 and failures ≤ 0.81. Numbers include upper-case Roman numerals, which are
+  reads scored ≥ 0.99 and failures ≤ 0.81. Numbers include Roman numerals after a name, which are
   letters: "Rocky IV." came back "Rocky Four." (3 of 12 such renders scored 0.67–0.88), so
-  `_ROMAN_NUMERAL` drops them from the text before scoring, the way digits never count.
+  `_ROMAN_NUMERAL` drops them before scoring, the way digits never count. Keep it narrow — every
+  skipped token is one the check cannot see go missing: I/V/X only, upper case, straight after a
+  capitalised word. A broader pattern also skipped the pronoun "I" and acronyms (CLI, CI/CD), and
+  "Go to the CLI." read as "Go to the" then passed.
   Connection failures share that loop: the HTTP client's retries do not cover a WebSocket, and
   "timed out during opening handshake" happened 3 times in 288 sessions.
 - **`max_output_tokens` is `"inf"`.** A 4000-character chunk is ~4.8k audio plus ~1.1k transcript
@@ -838,7 +841,7 @@ SANZARU_HIGGSFIELD_MAX_UPLOAD_MB=200   # refuse larger inputs before reading the
 # ElevenLabs TTS provider — needs `uv pip install 'sanzaru[elevenlabs]'`
 ELEVENLABS_API_KEY="..."
 SANZARU_ELEVENLABS_MAX_CONCURRENCY=2  # Free-tier cap (4 on flash/turbo); raise on a paid tier
-SANZARU_OPENAI_MAX_CONCURRENCY=8      # Realtime sessions at once (default 8; 0 = unbounded)
+SANZARU_OPENAI_MAX_CONCURRENCY=8      # Realtime sessions at once (default 8; 0 = unbounded, podcasts then use 32)
 
 # Simulated podcasts (needs only OPENAI_API_KEY + the [audio] extra)
 SANZARU_TRANSCRIBE_MAX_CONCURRENCY=4  # windows in flight when transcribing a long file

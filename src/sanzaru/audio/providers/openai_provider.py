@@ -107,12 +107,15 @@ READ_ATTEMPTS = 3
 READ_MIN_COVERAGE = 0.9
 # Usually unspoken, so not counted against a reading of a URL.
 _UNSPOKEN = re.compile(r"\b(?:https?://|www\.)", re.IGNORECASE)
-# Numbers written in letters. The model says them as numbers ("Rocky IV." ->
-# "Rocky Four.", "World War II" -> "World War Two", 3 of 12 renders on
-# 2026-12-11), so like digits they are not scored. Upper case only: lower-case
-# list markers ("4(b)(ii)") came back verbatim. The pronoun "I" and a few
-# acronyms (CD, MD) match too, which only makes the check a letter less strict.
-_ROMAN_NUMERAL = re.compile(r"\b(?=[MDCLXVI])M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})\b")
+# Numbers written in letters after a name or a counted noun ("Henry VIII",
+# "Rocky IV", "World War II", "Chapter XII"). The model says them as numbers
+# ("Rocky Four.", "World War Two", 3 of 12 renders on 2026-12-11), so like
+# digits they are not scored. Deliberately narrow, because every token skipped
+# is one the check cannot see go missing: I/V/X only (1-39; "Super Bowl LVIII"
+# came back verbatim), upper case only (list markers like "4(b)(ii)" came back
+# verbatim), and only straight after a capitalised word, so a line-initial
+# pronoun ("I do.") and acronyms (CLI, CI/CD, ML, MD) are still scored.
+_ROMAN_NUMERAL = re.compile(r"\b([A-Z][A-Za-z'\u2019]*\s+)(?=[XVI])X{0,3}(?:IX|IV|V?I{0,3})\b")
 # Rendering runs ~7x faster than real time (240 s of audio in ~31 s), so a
 # 4000-character chunk finishes in well under a minute. Generous on purpose:
 # the bound exists so a stalled socket cannot hold a limiter slot forever.
@@ -144,9 +147,10 @@ def read_coverage(text: str, transcript: str) -> float:
 
     Letters only, on purpose: digits and symbols are exactly what the model
     respells ("72°F" -> "72 degrees Fahrenheit", "$4.2M" -> "4.2M"), and an
-    expansion only *adds* letters, which recall does not penalise. Roman
-    numerals are numbers spelled in letters and are respelled the same way, so
-    they are dropped from the text first. What it does catch is ordinary words
+    expansion only *adds* letters, which recall does not penalise. A Roman
+    numeral after a name ("Henry VIII") is a number spelled in letters and is
+    respelled the same way, so it is dropped from the text first
+    (`_ROMAN_NUMERAL`). What it does catch is ordinary words
     going missing, which is what every measured failure looked like. A text
     with no letters at all has nothing to check.
 
@@ -155,7 +159,8 @@ def read_coverage(text: str, transcript: str) -> float:
     did that, short bait lines ("Hello.", "Go on.") included; they replaced or
     dropped text instead.
     """
-    want = _letters(_ROMAN_NUMERAL.sub(" ", _UNSPOKEN.sub(" ", text)))
+    text = unicodedata.normalize("NFKC", text)  # "Ⅷ" -> "VIII" before matching
+    want = _letters(_ROMAN_NUMERAL.sub(r"\1", _UNSPOKEN.sub(" ", text)))
     if not want:
         return 1.0
     got = _letters(transcript)
@@ -356,8 +361,9 @@ async def _render(request: SpeechRequest) -> tuple[bytes, str]:
         raise TTSAPIError(f"OpenAI Realtime refused the connection (HTTP {status})") from exc
     except (OSError, ConnectionClosed, InvalidMessage, WebSocketConnectionClosedError) as exc:
         # ConnectionClosed covers a graceful close while sending (ConnectionClosedOK),
-        # not only an abnormal one; InvalidMessage is a handshake cut off before
-        # the HTTP 101, which websockets itself treats as a network error.
+        # not only an abnormal one. InvalidMessage is a handshake response that
+        # never parsed - usually cut off before the HTTP 101 (websockets retries
+        # it itself when the cause is EOF). Nothing was billed either way.
         raise _RetryableReadError(f"OpenAI Realtime connection failed: {exc!r}") from exc
     # `AsyncRealtimeConnection.__aiter__` *returns* on a graceful close instead
     # of raising, which would otherwise read as a successful silent chunk.
