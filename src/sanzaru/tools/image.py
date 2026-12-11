@@ -101,8 +101,8 @@ async def create_image(
 
     Args:
         prompt: Text description of image to generate (or edits to make if input_images provided)
-        model: Mainline model that invokes the image tool (gpt-6-astra default; gpt-5.6-sol,
-            gpt-5.6-terra, gpt-5.6-luna). This is NOT the image model — set that via tool_config["model"].
+        model: Mainline model that invokes the image tool (gpt-6.2-astra default; gpt-6.2-sol,
+            gpt-6.1-terra, gpt-6-luna). This is NOT the image model — set that via tool_config["model"].
         tool_config: Optional ImageGeneration tool configuration (size, quality, model, moderation, etc.).
             The image model defaults to DEFAULT_IMAGE_MODEL (gpt-image-2.6-flare) when "model" is not set here.
         previous_response_id: Optional ID to refine previous generation

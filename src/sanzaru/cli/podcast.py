@@ -52,7 +52,17 @@ _AUDIO_DEP_MESSAGE = "podcast generation requires optional dependencies — inst
 
 # Literal lists rather than imports: importing sanzaru.cli must not pull in
 # openai/pydantic (tests/cli/test_root.py guards the startup weight).
-_REALTIME_MODELS = ["gpt-realtime-2.1", "gpt-realtime-2.1-mini", "gpt-realtime-2", "gpt-realtime", "gpt-live-1"]
+_REALTIME_MODELS = [
+    "gpt-realtime-2.1",
+    "gpt-realtime-2.1-mini",
+    "gpt-live-1.1",
+    # Still served, but OpenAI has scheduled them (#113): gpt-live-1 and
+    # gpt-realtime-2 shut down 2027-06-01, gpt-realtime 2027-01-20. Kept so pinned
+    # scripts and resumed runs keep working until then.
+    "gpt-live-1",
+    "gpt-realtime-2",
+    "gpt-realtime",
+]
 _REALTIME_VOICES = ["marin", "cedar", "alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse"]
 
 
@@ -332,7 +342,7 @@ async def _episode_timing(
     show_default=True,
     help="Target upper bound per turn; sets each act's turn budget.",
 )
-@click.option("--model", default=None, help="Planner text model [default: gpt-5.5]. Not a realtime model.")
+@click.option("--model", default=None, help="Planner text model [default: gpt-6.2-sol]. Not a realtime model.")
 @click.option("-o", "--output", default=None, help="Write the rundown JSON here (also printed in the envelope).")
 @click.pass_context
 @run_async("podcast.rundown")
@@ -447,7 +457,8 @@ async def podcast_rundown(
     default=None,
     help=(
         "Realtime model [default: gpt-realtime-2.1]. -mini is ~3x cheaper and noticeably faster. "
-        "gpt-live-1: full-duplex Live API, $0.05/min per host, experimental."
+        "gpt-live-1.1: full-duplex Live API, $0.05/min per host, experimental. "
+        "gpt-live-1 and gpt-realtime-2 shut down 2027-06-01, gpt-realtime 2027-01-20."
     ),
 )
 @click.option(
@@ -455,11 +466,11 @@ async def podcast_rundown(
     type=click.Choice(["duplex", "cued"]),
     default=None,
     help=(
-        "gpt-live-1 only. duplex [default]: hosts hear each other continuously and take turns themselves, "
+        "gpt-live-* only. duplex [default]: hosts hear each other continuously and take turns themselves, "
         "steered by silent producer notes. cued: one host is cued at a time (the Realtime loop)."
     ),
 )
-@click.option("--planner-model", default=None, help="Text model for pre-production [default: gpt-5.5].")
+@click.option("--planner-model", default=None, help="Text model for pre-production [default: gpt-6.2-sol].")
 @click.option("--turn-seconds", type=float, default=None, help="Target upper bound per turn [default: 15].")
 @click.option(
     "--turn-tokens",

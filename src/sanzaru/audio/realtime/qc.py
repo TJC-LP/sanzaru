@@ -55,7 +55,12 @@ __all__ = [
     "transcribe_bytes",
 ]
 
-DEFAULT_JUDGE_MODEL = "gpt-5.5"
+DEFAULT_JUDGE_MODEL = "gpt-6.2-sol"
+"""Reads each act's transcript against its brief. gpt-6.2-sol since #113 (was
+gpt-5.5): on a known-good and a known-bad episode it returned the same verdicts
+gpt-5.5 did — nothing flagged on the good one; on the bad one every point missed,
+repeats_earlier and off_brief set on the derailed act and nothing on the clean
+one — at under half the price."""
 
 
 class ActVerdict(BaseModel):

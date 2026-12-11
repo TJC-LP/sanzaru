@@ -278,8 +278,8 @@ Parameters:
   * Without input_images: Describe what to generate
   * With input_images: Describe what changes to make
 - model: Mainline model that drives the image tool (reads the prompt, calls the tool,
-  revises the prompt). One of "gpt-6-astra" (default, flagship), "gpt-5.6-sol",
-  "gpt-5.6-terra" (balanced cost), "gpt-5.6-luna" (cheapest). Its tokens bill on top
+  revises the prompt). One of "gpt-6.2-astra" (default, flagship), "gpt-6.2-sol",
+  "gpt-6.1-terra" (balanced cost), "gpt-6-luna" (cheapest). Its tokens bill on top
   of the image, but an image turn is a few hundred tokens, so the difference is cents.
 - tool_config: Optional ImageGeneration configuration object (optional)
   * Image model defaults to gpt-image-2.6-flare when "model" is omitted
@@ -1146,14 +1146,14 @@ later acts own, filled in automatically), and `handoff` (where to leave off).
   "acts": number,                  // Act count when planning from a premise (default 4)
   "target_minutes": number,        // Episode length (default 12)
 
-  "model": string,                 // Realtime model (default "gpt-realtime-2.1"). "gpt-live-1" is
+  "model": string,                 // Realtime model (default "gpt-realtime-2.1"). "gpt-live-1.1" is
                                    // EXPERIMENTAL: full-duplex Live API billed $0.05 per
                                    // session-minute PER HOST (no tokens); floor control is
                                    // advisory and turn ends are inferred from silence.
-  "planner_model": string,         // Text model for pre-production (default "gpt-5.5")
+  "planner_model": string,         // Text model for pre-production (default "gpt-6.2-sol")
   "turn_seconds": number,          // Target upper bound per turn (default 15)
   "turn_tokens": number,           // Hard per-turn output cap; 0 = derive from turn_seconds
-  "live_mode": "duplex"|"cued",    // gpt-live-1 only. duplex (default): hosts hear each other
+  "live_mode": "duplex"|"cued",    // gpt-live-* only. duplex (default): hosts hear each other
                                    // continuously and take turns themselves; the producer steers
                                    // with silent notes and the act is a live mix (acts run in real
                                    // time). cued: one host cued at a time, the Realtime loop.

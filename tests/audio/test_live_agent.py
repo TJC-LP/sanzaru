@@ -21,7 +21,7 @@ from sanzaru.audio.realtime.live_agent import (
     LiveAgent,
     frame_rms,
 )
-from sanzaru.audio.realtime.pricing import ModelPrices, prices_for, project_usage, usage_cost
+from sanzaru.audio.realtime.pricing import PRICES, ModelPrices, prices_for, project_usage, usage_cost
 from sanzaru.audio.realtime.producer import SimulationSettings, run_act
 from sanzaru.audio.realtime.types import (
     LIVE_VOICES,
@@ -420,6 +420,22 @@ class TestLivePricing:
 
     def test_dated_snapshots_price_like_the_base(self):
         assert prices_for("gpt-live-1-2026-09-01") == prices_for("gpt-live-1")
+
+    def test_gpt_live_1_1_bills_the_same_active_rate(self):
+        """1.1's standby rate is for paused WebRTC sessions; a streaming WebSocket never pauses."""
+        assert prices_for("gpt-live-1.1") == ModelPrices(0, 0, 0, 0, 0, 0, per_minute=0.05)
+        assert usage_cost(RealtimeUsage(live_seconds=90.0), "gpt-live-1.1") == pytest.approx(0.075)
+
+    def test_a_dated_1_1_snapshot_prices_like_1_1_not_1(self):
+        """Longest prefix wins: a dated 1.1 snapshot lands on the 1.1 row, not gpt-live-1's.
+
+        Table rows only: an env override is read for the exact model name, so a
+        dated snapshot needs its own variable (unchanged from before #113)."""
+        assert prices_for("gpt-live-1.1-2026-12-01") is PRICES["gpt-live-1.1"]
+
+    def test_gpt_live_1_keeps_its_row_for_resumes(self):
+        """A resumed run replays its manifest's model, which may be gpt-live-1 after it shuts down."""
+        assert "gpt-live-1" in PRICES
 
     def test_seven_value_env_override(self, monkeypatch):
         monkeypatch.setenv("SANZARU_REALTIME_PRICE_GPT_LIVE_1", "0,0,0,0,0,0,0.10")

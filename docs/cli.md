@@ -448,7 +448,7 @@ Options: `-p/--premise`, `--acts`, `-m/--target-minutes`, `--title`, `--style`, 
 `--max-sessions`, `--resume RUN_ID`, `--run-id RUN_ID`, `--stems`, `--qc/--no-qc`, `--qc-retry`, `--dry-run`,
 `--act-gap`, `--format`, `--bitrate`, `-o`.
 
-`--model gpt-live-1` (experimental) records on the full-duplex Live API instead, billed
+`--model gpt-live-1.1` (experimental) records on the full-duplex Live API instead, billed
 **$0.05 per session-minute per host** with no tokens (the dry run prints session-minutes). The act
 runs in **real time** (a 90-second act takes about 90 seconds; acts still parallel) because a Live
 session only advances while input audio streams. `--live-mode duplex` (default) lets the hosts
@@ -456,7 +456,8 @@ hear each other continuously and take turns themselves while the producer steers
 notes on the act clock; the act is a live mix and the envelope reports `collision_seconds` per
 act. `--live-mode cued` is the one-host-at-a-time fallback, used automatically when the table
 mixes Realtime and Live hosts. `--turn-tokens` has no effect on Live hosts. See
-[`docs/audio/simulated-podcasts.md`](audio/simulated-podcasts.md#gpt-live-1-experimental).
+[`docs/audio/simulated-podcasts.md`](audio/simulated-podcasts.md#gpt-live-experimental).
+`gpt-live-1` still works until OpenAI shuts it down on 2027-06-01.
 
 Exit codes are the usual contract plus one: **6** means the cost ceiling stopped the run — the
 envelope carries `spent_usd`, `suggested_limit_usd`, `completed_acts`, and a `resume` command.

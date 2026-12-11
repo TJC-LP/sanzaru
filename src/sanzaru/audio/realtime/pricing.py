@@ -92,11 +92,19 @@ PRICES: dict[str, ModelPrices] = {
     ),
 }
 
-# The Live API is duration-billed: $0.05 per session-minute, metered per second,
-# for every host's session across the whole act (listening included). No tokens.
+# The Live API is duration-billed: $0.05 per active session-minute, metered per
+# second, for every host's session across the whole act (listening included). No
+# tokens. gpt-live-1.1 (captured 2026-12-09) adds a $0.02/min *standby* rate for a
+# paused WebRTC session; sanzaru drives Live over a WebSocket that streams input
+# for the whole act and never pauses, so only the active rate ever applies.
+PRICES["gpt-live-1.1"] = ModelPrices(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, per_minute=0.05)
+# Shuts down 2027-06-01. Kept past then too: a resumed run replays the model its
+# manifest recorded, and the ceiling must still price the acts it already paid for.
 PRICES["gpt-live-1"] = ModelPrices(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, per_minute=0.05)
 
-# Older aliases bill like the generation they belong to.
+# Older aliases bill like the generation they belong to. All scheduled for
+# shutdown: gpt-realtime-2 on 2027-06-01, gpt-realtime and gpt-realtime-mini on
+# 2027-01-20. Like gpt-live-1, their rows outlive the models for resumes.
 PRICES["gpt-realtime-2"] = PRICES["gpt-realtime-2.1"]
 PRICES["gpt-realtime"] = PRICES["gpt-realtime-2.1"]
 PRICES["gpt-realtime-mini"] = PRICES["gpt-realtime-2.1-mini"]

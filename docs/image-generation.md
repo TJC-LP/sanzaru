@@ -149,9 +149,9 @@ video = create_video(
 
 ## Models
 
-### gpt-6-astra (Default)
+### gpt-6.2-astra (Default)
 ```python
-create_image(prompt="...", model="gpt-6-astra")  # Default
+create_image(prompt="...", model="gpt-6.2-astra")  # Default
 ```
 **Best for:**
 - Iterative refinement workflows
@@ -159,19 +159,24 @@ create_image(prompt="...", model="gpt-6-astra")  # Default
 - Complex multi-step prompts
 
 **Characteristics:**
-- OpenAI's latest model
+- OpenAI's current flagship and its recommended starting point ($8/$40 per 1M tokens in/out)
 - Excellent prompt following
 - Supports `previous_response_id` chains
 
-### gpt-5.6-sol / gpt-5.6-terra / gpt-5.6-luna
+### gpt-6.2-sol / gpt-6.1-terra / gpt-6-luna
 ```python
-create_image(prompt="...", model="gpt-5.6-terra")  # balanced cost
-create_image(prompt="...", model="gpt-5.6-luna")   # cheapest
-create_image(prompt="...", model="gpt-4.1")
+create_image(prompt="...", model="gpt-6.2-sol")    # professional ($2/$10)
+create_image(prompt="...", model="gpt-6.1-terra")  # balanced cost ($1/$5)
+create_image(prompt="...", model="gpt-6-luna")     # cheapest ($0.10/$0.50)
 ```
 **Best for:**
 - Alternative interpretations
 - Experimentation with different styles
+
+The mainline model's tokens bill on top of the image, but an image turn is a few hundred
+tokens, so even the flagship adds cents. The previous generation (`gpt-6-astra`,
+`gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`) is still accepted so existing calls keep
+working, but each costs more than its replacement.
 
 ## Iterative Refinement
 
@@ -213,7 +218,7 @@ download_image(resp3.id, filename="cityscape_final.png")
 ```python
 create_image(
     prompt="your description here",  # Required
-    model="gpt-6-astra",              # Optional: gpt-6-astra (default), gpt-5.6-sol, gpt-5.6-terra, gpt-5.6-luna
+    model="gpt-6.2-astra",            # Optional: gpt-6.2-astra (default), gpt-6.2-sol, gpt-6.1-terra, gpt-6-luna
     previous_response_id="resp_123"  # Optional: for refinement
 )
 ```
@@ -237,7 +242,7 @@ config = ImageGeneration(
 
 resp = create_image(
     prompt="logo for tech startup",
-    model="gpt-5.6-terra",            # mainline model driving the tool
+    model="gpt-6.1-terra",            # mainline model driving the tool
     tool_config=config
 )
 ```
@@ -313,7 +318,7 @@ resp = create_image(
 print("Generating reference image...")
 resp = create_image(
     prompt="A lone astronaut standing on a red desert planet, cinematic lighting",
-    model="gpt-5.6-terra"
+    model="gpt-6.1-terra"
 )
 
 # Step 2: Wait for completion
@@ -384,7 +389,7 @@ download_image(resp4.id, filename="logo_final.png")
 # Generate base product image
 resp = create_image(
     prompt="luxury perfume bottle on marble surface, studio lighting",
-    model="gpt-5.6-terra"
+    model="gpt-6.1-terra"
 )
 get_image_status(resp.id)  # wait
 download_image(resp.id, filename="perfume_base.png")
