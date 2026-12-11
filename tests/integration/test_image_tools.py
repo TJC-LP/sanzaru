@@ -76,11 +76,11 @@ async def test_image_create_preserves_explicit_model(mocker, tmp_reference_path)
 
     await create_image(
         prompt="a cat",
-        tool_config={"type": "image_generation", "model": "gpt-image-1-mini", "quality": "low"},
+        tool_config={"type": "image_generation", "model": "gpt-image-2.5-flare", "quality": "low"},
     )
 
     tools = mock_get_client.return_value.responses.create.call_args.kwargs["tools"]
-    assert tools[0]["model"] == "gpt-image-1-mini"
+    assert tools[0]["model"] == "gpt-image-2.5-flare"
 
 
 @pytest.mark.integration
@@ -141,8 +141,8 @@ async def test_image_create_transparent_explicit_gpt_image_2_raises(mocker, tmp_
 
 
 @pytest.mark.integration
-async def test_image_create_transparent_with_gpt_image_1_5_allowed(mocker, tmp_reference_path):
-    """gpt-image-1.5 supports transparent, so it must not be blocked by the guard."""
+async def test_image_create_transparent_with_gpt_image_2_5_allowed(mocker, tmp_reference_path):
+    """gpt-image-2.5 supports transparent, so it must not be blocked by the guard."""
     mock_response = mocker.MagicMock()
     mock_response.id = "resp_t"
     mock_response.status = "queued"
@@ -155,11 +155,11 @@ async def test_image_create_transparent_with_gpt_image_1_5_allowed(mocker, tmp_r
 
     await create_image(
         prompt="a logo",
-        tool_config={"type": "image_generation", "model": "gpt-image-1.5", "background": "transparent"},
+        tool_config={"type": "image_generation", "model": "gpt-image-2.5-flare", "background": "transparent"},
     )
 
     tools = mock_get_client.return_value.responses.create.call_args.kwargs["tools"]
-    assert tools[0]["model"] == "gpt-image-1.5"
+    assert tools[0]["model"] == "gpt-image-2.5-flare"
     assert tools[0]["background"] == "transparent"
 
 
@@ -302,7 +302,8 @@ async def test_real_response_id_still_works(mocker):
 @pytest.mark.integration
 @pytest.mark.parametrize(
     ("image_model", "forwarded"),
-    [(None, False), ("gpt-image-2.5-sunburst", False), ("gpt-image-2", False), ("gpt-image-1.5", True)],
+    # An unknown model gets the flag forwarded: the API decides (no current model honours it).
+    [(None, False), ("gpt-image-2.5-sunburst", False), ("gpt-image-2", False), ("gpt-image-9-nova", True)],
 )
 async def test_image_create_strips_input_fidelity_for_models_that_reject_it(
     mocker, tmp_reference_path, image_model, forwarded

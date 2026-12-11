@@ -29,15 +29,15 @@ A **stateless**, lightweight **MCP** server **and agent CLI** that wraps **Higgs
 - One `wait_for(download=true)` call waits server-side and saves the file into your media directory
 
 ### Image Generation
-- Generate images with gpt-image-2.6 (sunburst/flare, recommended), gpt-image-2, gpt-image-1.5, or GPT-5
+- Generate images with gpt-image-2.6 (sunburst/flare, recommended) or gpt-image-2.5
 - Edit and compose images with up to 16 inputs
 - Iterative refinement via Responses API
 - Crop a reference image to a video aspect ratio (image-to-video framing follows the image)
 
 ### Audio Processing
-- **Transcription**: `gpt-transcribe` (default), GPT-4o models, `whisper-1` (deprecated) and ElevenLabs `scribe_v2` with word times
+- **Transcription**: `gpt-transcribe` (default) and ElevenLabs `scribe_v2` with word times. `whisper-1` and the GPT-4o transcription models still work until OpenAI shuts them down on 2027-02-26; `whisper-1` is OpenAI's only source of timestamps and `srt`/`vtt` until then
 - **Word timing**: `audio align`, and `--timestamps` on `audio speak` and `podcast generate`, via ElevenLabs forced alignment
-- **Audio Chat**: Interactive analysis with GPT-4o
+- **Audio Chat**: Interactive analysis with `gpt-audio-1.5`
 - **Text-to-Speech**: Multi-voice TTS generation
 - **Processing**: Format conversion, compression, file management
 

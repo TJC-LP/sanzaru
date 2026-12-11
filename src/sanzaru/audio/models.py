@@ -118,13 +118,17 @@ class TranscribeAudioInputParamsBase(BaseInputPath):
 
     model: AudioModel = Field(
         default="gpt-transcribe",
-        description="The transcription model to use (e.g., 'gpt-transcribe', 'gpt-4o-transcribe', 'whisper-1')",
+        description="The transcription model to use. 'gpt-transcribe' is current; 'whisper-1', "
+        "'gpt-4o-transcribe' and 'gpt-4o-mini-transcribe' shut down on 2027-02-26.",
     )
     response_format: AudioResponseFormat = Field(
         "text",
         description="The response format of the transcription model. "
         'Use `verbose_json` with `model="whisper-1"` for timestamps. '
-        "`gpt-transcribe`, `gpt-4o-transcribe` and `gpt-4o-mini-transcribe` only support `text` and `json`.",
+        "`gpt-transcribe`, `gpt-4o-transcribe` and `gpt-4o-mini-transcribe` only support `text` and `json`. "
+        "whisper-1 shuts down on 2027-02-26, and with it OpenAI's timestamps and `srt`, `vtt` and "
+        "`verbose_json` output; after that, word timings come only from ElevenLabs scribe_v2 "
+        "(`sanzaru audio transcribe --model scribe_v2 --timestamps word`).",
     )
     timestamp_granularities: list[Literal["word", "segment"]] | None = Field(
         None,

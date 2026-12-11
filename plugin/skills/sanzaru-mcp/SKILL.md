@@ -48,7 +48,8 @@ which arguments, how to wait. For prompt craft (what to say to a video or image 
 
 `generate_image`/`create_image` default to `gpt-image-2.6-flare`. Both 2.6 variants accept
 `background="transparent"` (png/webp) and `quality` up to `"xhigh"`/`"max"`; gpt-image-2 refuses
-those before any request. `input_fidelity` is honoured only by gpt-image-1/1.5.
+those before any request, and shuts down 2027-02-10. `input_fidelity` has no effect on any current model
+(inputs are always high fidelity).
 
 ## Waiting on jobs — one call, not a loop
 

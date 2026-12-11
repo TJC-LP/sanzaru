@@ -32,10 +32,11 @@ class ImageCapabilities:
     transparent_background: bool
     """Whether `background="transparent"` is accepted (png/webp output only)."""
     input_fidelity: bool
-    """Whether `input_fidelity` is honoured on edits. gpt-image-2 and
-    gpt-image-2.5 reject the flag outright (`invalid_input_fidelity_model`, they
-    always process inputs at high fidelity), so the wrappers strip it rather
-    than forward it."""
+    """Whether `input_fidelity` is honoured on edits. No current model does:
+    gpt-image-2, 2.5 and 2.6 reject the flag outright
+    (`invalid_input_fidelity_model`, they always process inputs at high
+    fidelity), so the wrappers strip it rather than forward it. The models that
+    honoured it (gpt-image-1, gpt-image-1.5) are shut down."""
     qualities: frozenset[str]
     arbitrary_resolutions: bool
     """Any WIDTHxHEIGHT with both edges multiples of 16, ratio within 3:1 and
@@ -68,6 +69,10 @@ _GPT_IMAGE_2_6 = ImageCapabilities(
     qualities=_EXTENDED_QUALITIES,
     arbitrary_resolutions=True,
 )
+# gpt-image-2 and its 2026-04-21 snapshot shut down on 2027-02-10 (OpenAI
+# deprecations page; GET /v1/models reports the same shutdown_date). Kept so an
+# explicit request still gets its client-side rules until then; it is no longer
+# recommended anywhere.
 _GPT_IMAGE_2 = ImageCapabilities(
     family="gpt-image-2",
     transparent_background=False,
@@ -75,40 +80,17 @@ _GPT_IMAGE_2 = ImageCapabilities(
     qualities=_BASE_QUALITIES,
     arbitrary_resolutions=True,
 )
-_GPT_IMAGE_1_5 = ImageCapabilities(
-    family="gpt-image-1.5",
-    transparent_background=True,
-    input_fidelity=True,
-    qualities=_BASE_QUALITIES,
-    arbitrary_resolutions=False,
-)
-_GPT_IMAGE_1 = ImageCapabilities(
-    family="gpt-image-1",
-    transparent_background=True,
-    input_fidelity=True,
-    qualities=_BASE_QUALITIES,
-    arbitrary_resolutions=False,
-)
-_GPT_IMAGE_1_MINI = ImageCapabilities(
-    family="gpt-image-1-mini",
-    transparent_background=True,
-    input_fidelity=False,
-    qualities=_BASE_QUALITIES,
-    arbitrary_resolutions=False,
-)
-
 # Dated snapshots bill and behave like their base model. Longest prefix wins in
-# `capabilities_for`, so "gpt-image-1.5" is not mistaken for "gpt-image-1".
+# `capabilities_for`, so "gpt-image-2.5-flare" is not mistaken for "gpt-image-2".
+# gpt-image-1, gpt-image-1.5, gpt-image-1-mini and chatgpt-image-latest were
+# removed here after OpenAI shut them down (2026-10-23 and 2026-12-01); a call
+# naming one now falls through to the API, which rejects it.
 _CAPABILITIES: dict[str, ImageCapabilities] = {
     "gpt-image-2.6-sunburst": _GPT_IMAGE_2_6,
     "gpt-image-2.6-flare": _GPT_IMAGE_2_6,
     "gpt-image-2.5-sunburst": _GPT_IMAGE_2_5,
     "gpt-image-2.5-flare": _GPT_IMAGE_2_5,
     "gpt-image-2": _GPT_IMAGE_2,
-    "gpt-image-1.5": _GPT_IMAGE_1_5,
-    "gpt-image-1-mini": _GPT_IMAGE_1_MINI,
-    "gpt-image-1": _GPT_IMAGE_1,
-    "chatgpt-image-latest": _GPT_IMAGE_2_5,
 }
 
 GPT_IMAGE_2_5_MODELS: tuple[ImageModel, ...] = ("gpt-image-2.5-sunburst", "gpt-image-2.5-flare")
@@ -129,8 +111,8 @@ default change: it used to hard-code gpt-image-1.5."""
 def capabilities_for(model: str) -> ImageCapabilities | None:
     """The capability row for `model`, or None for a model this table does not know.
 
-    Unknown models (dall-e-*, or a GPT image model newer than this table) get no
-    client-side validation at all: the API is the authority and its rejection is
+    Unknown models (a GPT image model newer than this table, or one OpenAI has
+    shut down) get no client-side validation at all: the API is the authority and its rejection is
     returned verbatim. Refusing an unknown name here would turn every SDK bump
     into a sanzaru release.
     """
@@ -146,8 +128,7 @@ def check_background(model: str, background: str | None) -> None:
     if caps is not None and not caps.transparent_background:
         raise ValueError(
             f"{caps.family} does not support transparent backgrounds. "
-            f"Use a gpt-image-2.6 or 2.5 model (e.g. {TRANSPARENT_CAPABLE_EXAMPLE}) or gpt-image-1.5 "
-            "for transparent output."
+            f"Use a gpt-image-2.6 or 2.5 model (e.g. {TRANSPARENT_CAPABLE_EXAMPLE}) for transparent output."
         )
 
 
@@ -170,9 +151,9 @@ def check_quality(model: str, quality: str | None) -> None:
 def honors_input_fidelity(model: str) -> bool:
     """Whether `input_fidelity` should be forwarded on an edit for `model`.
 
-    Unknown models get the flag forwarded — the API decides. Known models that
-    reject it (gpt-image-2) have it stripped, because the request would fail
-    for a parameter the caller may not even have set deliberately.
+    Unknown models get the flag forwarded — the API decides. Every known model
+    rejects it (gpt-image-2, 2.5, 2.6), so it is stripped, because the request
+    would fail for a parameter the caller may not even have set deliberately.
     """
     caps = capabilities_for(model)
     return caps is None or caps.input_fidelity

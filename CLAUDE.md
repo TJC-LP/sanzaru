@@ -1179,33 +1179,39 @@ video models; there is no per-model schema endpoint.
 | `create_image` | Responses API | Parallel generation, iterative refinement chains |
 | `edit_image` | Images API | Editing existing images |
 
-Generation (`generate_image`, `create_image`) defaults to `DEFAULT_IMAGE_MODEL` (gpt-image-2.5-flare);
-`edit_image` defaults to `DEFAULT_IMAGE_EDIT_MODEL` (gpt-image-2.5-sunburst). Both live in `config.py`.
+Generation (`generate_image`, `create_image`) defaults to `DEFAULT_IMAGE_MODEL` (gpt-image-2.6-flare);
+`edit_image` defaults to `DEFAULT_IMAGE_EDIT_MODEL` (gpt-image-2.6-sunburst). Both live in `config.py`.
 
 **Image generation models:**
-- **gpt-image-2.5-flare**: DEFAULT for generation — OpenAI's pick for fast, high-quality everyday images
-- **gpt-image-2.5-sunburst**: DEFAULT for edits — tuned for editing precision. Both 2.5 variants (snapshot
-  `2026-09-08`) are priced like gpt-image-2 and add transparent backgrounds plus `quality="xhigh"|"max"`
-- **gpt-image-2**: Previous flagship — ~99% text accuracy, up to 4K output, any valid resolution
-- **gpt-image-1.5**: Older gen — transparent backgrounds and `input_fidelity`, fixed sizes only
-- **gpt-image-1**: High quality
-- **gpt-image-1-mini**: Fast, cost-effective
-- **dall-e-3** / **dall-e-2**: Legacy
+- **gpt-image-2.6-flare**: DEFAULT for generation — fast everyday images
+- **gpt-image-2.6-sunburst**: DEFAULT for edits — detail and consistency across edits
+- **gpt-image-2.5-flare** / **-sunburst**: previous generation (snapshot `2026-09-08`), same capabilities and
+  token rates as 2.6: transparent backgrounds plus `quality="xhigh"|"max"`
+- **gpt-image-2**: older flagship, **shuts down 2027-02-10** — still accepted until then, no longer
+  recommended. Any valid resolution, no transparent backgrounds
+- Shut down and removed from every table, description and skill: gpt-image-1 (2026-10-23), gpt-image-1.5,
+  gpt-image-1-mini and chatgpt-image-latest (2026-12-01), dall-e-2 and dall-e-3 (2026-05-12)
+
+**Models that are shutting down stay accepted until their date, with a dated note wherever they are
+offered, and are no longer recommended.** Already-shut-down ids are removed. `GET /v1/models` reports a
+`shutdown_date` per model, and `scripts/check_openai_models.py` compares the ids named in `src/` against it.
 
 **Supported image sizes:**
 - Common: `1024x1024`, `1024x1536`, `1536x1024`, `auto`
-- gpt-image-2.5 and gpt-image-2 also: `2048x2048`, `2048x1152`, `3840x2160`, `2160x3840`, plus any
+- gpt-image-2.6, gpt-image-2.5 and gpt-image-2 also: `2048x2048`, `2048x1152`, `3840x2160`, `2160x3840`, plus any
   resolution with max edge ≤3840px, multiples of 16, ratio ≤3:1, and 655,360 ≤ pixels ≤ 8,294,400.
 
 **Per-model rules live in `image_models.py`, not at the call sites.** `capabilities_for()` resolves a
 model (dated snapshots included) to one row; `check_background` / `check_quality` /
 `honors_input_fidelity` are what the three tools call. The rules the table encodes:
 - gpt-image-2 does NOT support `background="transparent"` (raises before the request)
-- gpt-image-2 **and gpt-image-2.5** reject `input_fidelity` (always high fidelity) — the wrappers strip it
+- gpt-image-2, **2.5 and 2.6** reject `input_fidelity` (always high fidelity) — the wrappers strip it
   rather than let the API 400. The SDK docstring claims 2.5 honours it; the endpoint said otherwise on
-  2026-09-15, and the endpoint wins
-- `quality="xhigh"` and `"max"` exist only on gpt-image-2.5; other models raise with the accepted list
-- Unknown models (dall-e-*, anything newer than the table) get no client-side rules; the API decides
+  2026-09-15, and the endpoint wins. No live model honours it, so the parameter has no effect; it stays
+  accepted so existing calls keep working
+- `quality="xhigh"` and `"max"` exist only on gpt-image-2.5 and 2.6; other models raise with the accepted list
+- Unknown models (anything newer than the table, or one OpenAI has shut down) get no client-side rules;
+  the API decides
 
 **Example with generate_image (recommended default — synchronous):**
 ```python

@@ -65,9 +65,10 @@ follows the image: crop it first with `prepare_reference_image(aspect_ratio=...)
 ### Image generation
 - **gpt-image-2.6-flare** (generation default) / **gpt-image-2.6-sunburst** (editing default):
   state of the art, up to 4K, transparent backgrounds, `quality` up to `xhigh`/`max`
-- **gpt-image-2**: previous flagship (~99% text accuracy); no transparent output
-- **gpt-image-1.5**: older, fixed sizes; the only current model that honours `input_fidelity`
-- **gpt-image-1-mini**: fast, cost-effective drafts
+- **gpt-image-2.5-flare** / **-sunburst**: previous generation, same capabilities as 2.6
+- For a fast, cheap draft, keep the default model and set `quality="low"`
+- **gpt-image-2** shuts down 2027-02-10 and has no transparent output; don't pick it for new work.
+  `input_fidelity` has no effect on any current model (inputs are always high fidelity)
 
 Image prompts: name the subject, medium and composition; state text to render in quotes; give
 one lighting anchor. For edits, describe the *change*, not what is already in the picture.
