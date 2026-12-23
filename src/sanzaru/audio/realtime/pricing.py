@@ -94,9 +94,11 @@ PRICES: dict[str, ModelPrices] = {
 
 # The Live API is duration-billed: $0.05 per active session-minute, metered per
 # second, for every host's session across the whole act (listening included). No
-# tokens. gpt-live-1.1 (captured 2026-12-09) adds a $0.02/min *standby* rate for a
-# paused WebRTC session; sanzaru drives Live over a WebSocket that streams input
-# for the whole act and never pauses, so only the active rate ever applies.
+# tokens. gpt-live-1.2 (captured 2026-12-23) also lists $0.07/min while video is
+# shared and, like 1.1, a $0.02/min *standby* rate for a paused session. sanzaru
+# sends audio only, over a WebSocket that streams input for the whole act and never
+# pauses, so only the active audio rate ever applies.
+PRICES["gpt-live-1.2"] = ModelPrices(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, per_minute=0.05)
 PRICES["gpt-live-1.1"] = ModelPrices(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, per_minute=0.05)
 # Shuts down 2027-06-01. Kept past then too: a resumed run replays the model its
 # manifest recorded, and the ceiling must still price the acts it already paid for.
@@ -135,7 +137,7 @@ def _env_override(model: str) -> ModelPrices | None:
     for a duration-billed model. The six-value form is unchanged and leaves
     per_minute at 0. The model name is upper-cased with `-`/`.` becoming `_`,
     e.g. `SANZARU_REALTIME_PRICE_GPT_REALTIME_2_1=4,0.4,32,0.4,64,24` or
-    `SANZARU_REALTIME_PRICE_GPT_LIVE_1=0,0,0,0,0,0,0.05`.
+    `SANZARU_REALTIME_PRICE_GPT_LIVE_1_2=0,0,0,0,0,0,0.05`.
 
     A malformed value warns and falls through to the table: someone who set this
     variable wanted it to take effect, and silently billing them at list price is

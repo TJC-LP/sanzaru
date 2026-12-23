@@ -55,6 +55,8 @@ _AUDIO_DEP_MESSAGE = "podcast generation requires optional dependencies — inst
 _REALTIME_MODELS = [
     "gpt-realtime-2.1",
     "gpt-realtime-2.1-mini",
+    "gpt-live-1.2",
+    # The previous Live model: no shutdown date, kept for pinned scripts and resumes.
     "gpt-live-1.1",
     # Still served, but OpenAI has scheduled them (#113): gpt-live-1 and
     # gpt-realtime-2 shut down 2027-06-01, gpt-realtime 2027-01-20. Kept so pinned
@@ -457,7 +459,7 @@ async def podcast_rundown(
     default=None,
     help=(
         "Realtime model [default: gpt-realtime-2.1]. -mini is ~3x cheaper and noticeably faster. "
-        "gpt-live-1.1: full-duplex Live API, $0.05/min per host, experimental. "
+        "gpt-live-1.2: full-duplex Live API, $0.05/min per host, experimental. "
         "gpt-live-1 and gpt-realtime-2 shut down 2027-06-01, gpt-realtime 2027-01-20."
     ),
 )

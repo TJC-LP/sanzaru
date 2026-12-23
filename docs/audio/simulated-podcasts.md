@@ -295,7 +295,7 @@ override without waiting for a release:
 # text_in,cached_text_in,audio_in,cached_audio_in,audio_out,text_out — USD per 1M tokens
 export SANZARU_REALTIME_PRICE_GPT_REALTIME_2_1=4,0.4,32,0.4,64,24
 # an optional seventh value is USD per session-minute, for duration-billed models
-export SANZARU_REALTIME_PRICE_GPT_LIVE_1_1=0,0,0,0,0,0,0.05
+export SANZARU_REALTIME_PRICE_GPT_LIVE_1_2=0,0,0,0,0,0,0.05
 ```
 
 A model with no known price is reported in `cost.unpriced_models` rather than silently
@@ -305,7 +305,7 @@ charged at zero.
 
 ## gpt-live (experimental)
 
-`--model gpt-live-1.1` records the hosts on OpenAI's **Live API** instead of the Realtime API,
+`--model gpt-live-1.2` records the hosts on OpenAI's **Live API** instead of the Realtime API,
 behind the same rundown, checkpoints and resume. The model is full duplex — it hears and
 speaks at once and decides for itself when to talk — so the producer's half-duplex floor
 control is the wrong shape for it, and there are two ways to record a Live table:
@@ -335,6 +335,14 @@ recording then ran end to end: 56 s of audio, 13 turns, 2.7 s of collision, QC p
 0.974), $0.09. gpt-live-1.1 bills the same $0.05 per active session-minute; its new $0.02/min
 standby rate applies to paused WebRTC sessions, which a WebSocket that streams for the whole act
 never is. `gpt-live-1` shuts down on 2027-06-01.
+
+**Re-measured on gpt-live-1.2 (openai 3.60.0, 2026-12-23),** side by side with gpt-live-1.1: no
+speech or transcript in 6 s without input; first speech 2.0 s after the clock started (1.4 s on 1.1);
+silence is still exact-zero frames and speech lands at RMS 334-4225; a `PRODUCER NOTE` on
+`session.thinking.append` was followed and never voiced; `usage.seconds` read 18 for 19.1 s streamed
+on both. One-act, two-host recordings ran end to end in both modes: duplex, 48 s, 2.0 s of collision,
+QC pass (similarity 0.950), $0.08; cued, 31 s, QC warn (similarity 0.953). Audio still bills $0.05 per
+active session-minute. The new $0.07 rate is for sessions sharing video, which sanzaru never sends.
 
 ### The API, as measured
 
