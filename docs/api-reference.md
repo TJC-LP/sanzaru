@@ -254,8 +254,9 @@ Generate images using OpenAI's Responses API. Use for iterative refinement with 
 - `previous_response_id` (string, optional): Previous response ID for iterative refinement
 - `input_images` (array, optional): Array of filenames from `IMAGE_PATH` for image editing
 - `mask_filename` (string, optional): PNG mask file for inpainting
+- `filename` (string, optional): Name to save the finished image under. Later downloads use it by default. The extension must match the output format
 
-**Returns:** ImageResponse with `id`, `status`, `created_at`
+**Returns:** ImageResponse with `id`, `status`, `created_at` (and `filename`, when given)
 
 **Example:**
 ```python
@@ -388,5 +389,5 @@ All tools return structured error messages. Common errors:
 - File not found in reference path
 - Over the cost cap (nothing submitted)
 - Video not completed yet
-- Account concurrency limit (4 Higgsfield jobs in flight — resubmit after one finishes)
+- Account concurrency limit (too many Higgsfield jobs in flight — resubmit after one finishes)
 - API rate limits

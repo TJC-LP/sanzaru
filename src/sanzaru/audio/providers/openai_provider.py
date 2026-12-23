@@ -87,7 +87,7 @@ from ..constants import (
     TTSVoice,
 )
 from ..verification import TRANSCRIBE_MAX_BYTES, misread_passages, transcribe_bytes
-from .base import SpeechRequest, env_concurrency
+from .base import SpeechRequest, env_concurrency, warn_caller
 
 if TYPE_CHECKING:
     from openai.types.realtime.realtime_response_create_params_param import RealtimeResponseCreateParamsParam
@@ -324,6 +324,10 @@ class OpenAITTSProvider:
             logger.warning("OpenAI speech attempt %d/%d failed: %s", attempt, READ_ATTEMPTS, last)
         if closest is not None:
             logger.warning("OpenAI speech: keeping the closest of %d takes, which %s", READ_ATTEMPTS, closest[1])
+            warn_caller(
+                f"no clean reading after {READ_ATTEMPTS} takes; this is the closest one, but it {closest[1]}. "
+                "Listen before using it; shorter passages, or an ElevenLabs voice, read more reliably"
+            )
             return closest[2]
         assert last is not None
         raise TTSAPIError(f"OpenAI speech failed after {READ_ATTEMPTS} attempts: {last}") from last
@@ -335,12 +339,14 @@ async def _misreading(text: str, mp3: bytes) -> tuple[int, str]:
         return 0, ""
     if len(mp3) > TRANSCRIBE_MAX_BYTES:
         logger.warning("OpenAI speech: a %.0f MB render is too large to transcribe - not checked", len(mp3) / 1e6)
+        warn_caller("part of this audio was too large to transcribe, so it was not checked against the text")
         return 0, ""
     try:
         with anyio.fail_after(_LISTEN_TIMEOUT_SECONDS):
             heard = await transcribe_bytes(mp3, "speech.mp3")
     except Exception as exc:  # noqa: BLE001 - the render is paid for; a failed check must not lose it
         logger.warning("OpenAI speech: could not transcribe a render to check it (%r) - returning it unchecked", exc)
+        warn_caller("part of this audio could not be transcribed, so it was not checked against the text")
         return 0, ""
     added, dropped = await anyio.to_thread.run_sync(misread_passages, text, heard)
     problems = [f"adds {_clip(passage)!r}" for passage in added] + [f"drops {_clip(passage)!r}" for passage in dropped]

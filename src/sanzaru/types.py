@@ -4,7 +4,7 @@
 This module contains TypedDict and Pydantic model definitions used across the server.
 """
 
-from typing import Literal
+from typing import Literal, NotRequired
 
 from openai.types.images_response import Usage as ImageUsage
 from pydantic import BaseModel
@@ -52,6 +52,8 @@ class ImageResponse(TypedDict):
     id: str
     status: str
     created_at: float
+    filename: NotRequired[str]
+    """The name the image will be saved under, when the caller chose one."""
 
 
 class ImageDownloadResult(TypedDict):

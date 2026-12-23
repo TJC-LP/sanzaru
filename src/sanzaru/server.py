@@ -17,7 +17,7 @@ import os
 import secrets
 import sys
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
-from typing import Literal, ParamSpec, TypeVar
+from typing import Literal, ParamSpec, TypeVar, cast
 
 from mcp.server.apps import Apps, ResourceCsp
 from mcp.server.extension import Extension
@@ -46,7 +46,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from .config import DEFAULT_IMAGE_EDIT_MODEL, DEFAULT_IMAGE_MODEL, logger
 from .descriptions import SERVER_INSTRUCTIONS, TASKS_INSTRUCTIONS
 from .dotenv_loader import load_local_dotenv
-from .exceptions import ConfigurationError
+from .exceptions import ConfigurationError, TTSAPIError, describe_failure, leaf_errors
 from .features import (
     check_audio_available,
     check_image_available,
@@ -92,6 +92,7 @@ _ANTICIPATED_TOOL_ERRORS: tuple[type[BaseException], ...] = (
     OSError,
     RuntimeError,
     HiggsfieldAPIError,
+    TTSAPIError,
 )
 
 
@@ -115,9 +116,9 @@ def _llm_facing(fn: Callable[_P, Awaitable[_R]]) -> Callable[_P, Awaitable[_R]]:
         except (MCPError, ToolError):
             raise
         except Exception as exc:
-            if not isinstance(exc, _ANTICIPATED_TOOL_ERRORS):
+            if not all(isinstance(leaf, _ANTICIPATED_TOOL_ERRORS) for leaf in leaf_errors(exc)):
                 logger.exception("Tool %s crashed", fn.__name__)
-            raise ToolError(str(exc) or type(exc).__name__) from exc
+            raise ToolError(describe_failure(exc)) from exc
 
     return wrapper
 
@@ -189,19 +190,23 @@ TASK_ROUTES: dict[str, TaskRoute] = {}
 
 #: The background-routed tools, filled in where they are defined (below the MCPServer).
 _BACKGROUND_TOOLS: dict[str, Tool] = {}
+#: Per background tool: raises if these schema-valid arguments would be refused before any work.
+_ARGUMENT_CHECKS: dict[str, Callable[[Mapping[str, object]], None]] = {}
 
 
 def _starts_background_work(name: str) -> Callable[[Mapping[str, object]], bool]:
     """Whether a call to a background tool would start real work, judged as the SDK judges it.
 
-    False for arguments the tool's schema refuses and for a dry run: both answer at once,
-    so the caller gets that answer inline instead of a task to wait on.
+    False for arguments the schema or the tool refuses, and for a dry run: all answer at
+    once, so the caller gets that answer inline instead of a task to wait on.
     """
 
     def starts_work(arguments: Mapping[str, object]) -> bool:
         try:
             validated = _BACKGROUND_TOOLS[name].fn_metadata.validate_arguments(dict(arguments))
-        except Exception:  # noqa: BLE001 - the inline call raises the same error, worded by the SDK
+            if name in _ARGUMENT_CHECKS:
+                _ARGUMENT_CHECKS[name](validated)
+        except Exception:  # noqa: BLE001 - the inline call raises the same error, and words it
             return False
         return not getattr(validated.get("brief"), "dry_run", False)
 
@@ -452,8 +457,11 @@ if check_image_available():
         previous_response_id: str | None = None,
         input_images: list[str] | None = None,
         mask_filename: str | None = None,
+        filename: str | None = None,
     ):
-        return await image.create_image(prompt, model, tool_config, previous_response_id, input_images, mask_filename)
+        return await image.create_image(
+            prompt, model, tool_config, previous_response_id, input_images, mask_filename, filename
+        )
 
     @mcp.tool(description=GET_IMAGE_STATUS, annotations=READ_ONLY_OPEN)
     @_llm_facing
@@ -664,10 +672,24 @@ if check_audio_available():
 
     @mcp.tool(description=SIMULATE_PODCAST, annotations=WRITE_OPEN)
     @_llm_facing
-    async def simulate_podcast(brief: simulate.SimulationBrief):
+    async def simulate_podcast(brief: simulate.SimulationBrief, details: bool = False):
         # No on_progress: MCP has no stderr channel to stream it to, and the
         # result already carries per-act summaries.
-        return await simulate.simulate_podcast(brief)
+        result = await simulate.simulate_podcast(brief)
+        # A dry run keeps its rundown inline: passing it back is how that plan gets recorded.
+        return result if details or result.dry_run else await simulate.summarize_result(result)
+
+    def _check_podcast(arguments: Mapping[str, object]) -> None:
+        call = {"model": None, "provider": "openai", "output_filename": None, **arguments}
+        podcast.check_podcast_request(
+            cast("podcast.PodcastScript", call["script"]),
+            model=cast("str | None", call["model"]),
+            provider=cast("TTSProviderName", call["provider"]),
+            filename=cast("str | None", call["output_filename"]),
+        )
+
+    # simulate_podcast needs none: SimulationBrief's own validators are its checks.
+    _ARGUMENT_CHECKS["generate_podcast"] = _check_podcast
 
     _BACKGROUND_TOOLS |= {
         "generate_podcast": Tool.from_function(generate_podcast),

@@ -60,6 +60,7 @@ from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import Field, ValidationError
 
 from ..config import logger
+from ..exceptions import describe_failure
 from ..higgsfield.errors import HiggsfieldAPIError
 from ..storage.protocol import PathType
 from . import store
@@ -171,6 +172,54 @@ def detailed_task(record: TaskRecord) -> dict[str, object]:
     return fields
 
 
+_LABEL_CHARS = 80
+#: `view_media`'s names for what each kind of route saves.
+_MEDIA_TYPES: dict[RouteKind, str] = {"video": "video", "image": "image", "background": "audio"}
+
+
+def _label(arguments: Mapping[str, object]) -> str | None:
+    """A short name for a call, from its prompt or title."""
+
+    def as_mapping(value: object) -> Mapping[str, object]:
+        if isinstance(value, str):  # some clients send a sub-model as JSON text
+            try:
+                value = json.loads(value)
+            except ValueError:
+                return {}
+        return value if isinstance(value, Mapping) else {}
+
+    brief = as_mapping(arguments.get("brief"))
+    for text in (
+        arguments.get("prompt"),
+        as_mapping(arguments.get("script")).get("title"),
+        brief.get("title"),
+        as_mapping(brief.get("rundown")).get("title"),
+        brief.get("premise"),
+    ):
+        if isinstance(text, str) and text.strip():
+            line = " ".join(text.split())
+            return line if len(line) <= _LABEL_CHARS else line[: _LABEL_CHARS - 1].rstrip() + "…"
+    return None
+
+
+def _named(record: TaskRecord, message: str) -> str:
+    """`message`, led by which call it is about."""
+    return f'{record.tool} "{record.label}": {message}' if record.label else f"{record.tool}: {message}"
+
+
+def _core_fields(record: TaskRecord, payload: Mapping[str, object], file: object) -> dict[str, object]:
+    """The fields every finished task's result starts with, whatever the tool; unknown ones are left out."""
+    cost = payload.get("cost")
+    fields: dict[str, object | None] = {
+        "file": file,
+        "media_type": _MEDIA_TYPES[record.kind],
+        "job_id": record.job_id,
+        "title": payload.get("title") or record.label,
+        "cost_usd": cost.get("usd") if isinstance(cost, Mapping) else None,
+    }
+    return {key: value for key, value in fields.items() if value is not None}
+
+
 def _wire_result(result: CallToolResult) -> dict[str, object]:
     return result.model_dump(by_alias=True, mode="json", exclude_none=True)
 
@@ -179,8 +228,7 @@ def _json_result(payload: dict[str, object]) -> dict[str, object]:
     """A successful result in the shape the inline tool call returns: the dict as JSON text.
 
     The tool wrappers in `server.py` declare no return type, so the SDK advertises
-    no output schema and sends no `structuredContent`; matching that keeps a task's
-    result indistinguishable from the same call answered inline.
+    no output schema and sends no `structuredContent`; a task's result matches that.
     """
     text = pydantic_core.to_json(payload, fallback=str).decode()  # the SDK's own encoding since mcp 2.4
     return _wire_result(CallToolResult(content=[TextContent(type="text", text=text)]))
@@ -201,6 +249,17 @@ def _result_payload(result: CallToolResult) -> dict[str, object] | None:
 
 def _error_result(message: str) -> dict[str, object]:
     return _wire_result(CallToolResult(content=[TextContent(type="text", text=message)], is_error=True))
+
+
+def _finished_background(record: TaskRecord, result: CallToolResult) -> dict[str, object]:
+    """A background tool's result, led by the core fields; a failed one says which call it was."""
+    if result.is_error:
+        texts = [block.text for block in result.content if isinstance(block, TextContent)]
+        return _error_result(_named(record, "\n".join(texts))) if texts else _wire_result(result)
+    payload = _result_payload(result) if result.structured_content is None else None
+    if payload is None:
+        return _wire_result(result)
+    return _json_result({**_core_fields(record, payload, payload.get("output_file")), **payload})
 
 
 def _unknown_task() -> MCPError:
@@ -247,22 +306,26 @@ async def _poll_image(job_id: str) -> _Poll:
     return _Poll("working", f"Image job {job_id}: {state}")
 
 
-async def _download(kind: RouteKind, job_id: str) -> str:
-    """Save a finished job's output; returns the stored filename.
+async def _download(record: TaskRecord, job_id: str) -> dict[str, object]:
+    """Save a finished job's output; returns its `file`, and an image's size and format.
 
-    The name derives from the job id, so a repeated download (a record write that
+    The name is the caller's (`create_image(filename=)`) or derives from the job id, so
+    a repeated download (a record write that
     failed after it, or two replicas polling one task) overwrites rather than
     leaving copies. `download_video` already names by id; `download_image` would
     otherwise pick a fresh timestamped name each call.
     """
-    if kind == "video":
+    if record.kind == "video":
         from ..tools import video
 
-        return (await video.download_video(job_id))["filename"]
+        return {"file": (await video.download_video(job_id))["filename"]}
     from ..tools import image
     from ..utils import generate_filename
 
-    return (await image.download_image(job_id, filename=generate_filename(job_id, "png")))["filename"]
+    chosen = (record.job or {}).get("filename")
+    name = chosen if isinstance(chosen, str) else generate_filename(job_id, "png")
+    saved = await image.download_image(job_id, filename=name)
+    return {"file": saved["filename"], "size": saved["size"], "format": saved["format"]}
 
 
 def _is_permanent(exc: Exception) -> bool:
@@ -451,7 +514,7 @@ class BackgroundRunner:
                                 self._cancelled.add(task_id)
                                 scope.cancel()
                                 return
-                            record.status_message = f"{record.tool}: running for {_elapsed(started)}"
+                            record.status_message = _named(record, f"running for {_elapsed(started)}")
                             try:
                                 await store.save(record)
                             except Exception:  # noqa: BLE001 - a missed beat is not a failed task
@@ -463,7 +526,9 @@ class BackgroundRunner:
             # The server task group is being torn down: the work is gone. Say so
             # rather than leave a `working` record for the staleness check to find.
             with anyio.CancelScope(shield=True):
-                await self._settle_failed(record, "The server shut down before this task finished; run it again.")
+                await self._settle_failed(
+                    record, _named(record, "the server shut down before this task finished; run it again.")
+                )
             raise
         finally:
             self._active.pop(task_id, None)
@@ -477,21 +542,26 @@ class BackgroundRunner:
                     record.error = {"code": exc.error.code, "message": exc.error.message}
                 else:
                     logger.error("task %s crashed", record.tool, exc_info=exc)
-                    record.error = {"code": INTERNAL_ERROR, "message": f"{record.tool} crashed: {exc}"[:500]}
+                    record.error = {
+                        "code": INTERNAL_ERROR,
+                        "message": _named(record, f"crashed: {describe_failure(exc)}")[:500],
+                    }
                 record.status = "failed"
                 record.status_message = None
                 await self.save_final(record, FINAL_SAVE_BACKOFF_SECONDS)
             elif task_id in self._cancelled:
                 record.status = "cancelled"
-                record.status_message = f"Cancelled after {_elapsed(started)}"
+                record.status_message = _named(record, f"cancelled after {_elapsed(started)}")
                 await self.save_final(record, FINAL_SAVE_BACKOFF_SECONDS)
         self._cancelled.discard(task_id)
 
     async def _settle_result(self, record: TaskRecord, result: HandlerResult, started: float) -> None:
         if isinstance(result, CallToolResult):
             record.status = "completed"
-            record.result = _wire_result(result)
-            record.status_message = f"Finished in {_elapsed(started)}"
+            record.result = _finished_background(record, result)
+            record.status_message = _named(
+                record, f"{'failed after' if result.is_error else 'finished in'} {_elapsed(started)}"
+            )
         else:
             # An MRTR interim result: the tool asked the client for input, which a
             # background task cannot relay yet. No sanzaru tool does this today.
@@ -551,11 +621,17 @@ class Tasks(Extension):
                 return await call_next(ctx)
             if route.starts_work is not None and not route.starts_work(params.arguments or {}):
                 return await call_next(ctx)
-            return await self._start_background(params.name, route, ctx, call_next)
-        return await self._track_provider_job(params.name, route, await call_next(ctx))
+            return await self._start_background(params.name, route, _label(params.arguments or {}), ctx, call_next)
+        label = _label(params.arguments or {})
+        return await self._track_provider_job(params.name, route, label, await call_next(ctx))
 
     async def _start_background(
-        self, tool: str, route: TaskRoute, ctx: ServerRequestContext[object, object], call_next: CallNext
+        self,
+        tool: str,
+        route: TaskRoute,
+        label: str | None,
+        ctx: ServerRequestContext[object, object],
+        call_next: CallNext,
     ) -> HandlerResult:
         record = TaskRecord(
             task_id=store.new_task_id(route.path_type),
@@ -563,10 +639,11 @@ class Tasks(Extension):
             tool=tool,
             path_type=route.path_type,
             owner=store.current_owner(),
-            status_message=f"{tool}: started",
             poll_interval_ms=route.poll_interval_ms,
+            label=label,
             worker=PROCESS_ID,
         )
+        record.status_message = _named(record, "started")
         # Durable before returned (SEP-2663): the id must resolve on the first tasks/get.
         try:
             await store.create(record)
@@ -579,7 +656,9 @@ class Tasks(Extension):
         self._runner.start(record, lambda: call_next(ctx))
         return create_task_result(record)
 
-    async def _track_provider_job(self, tool: str, route: TaskRoute, result: HandlerResult) -> HandlerResult:
+    async def _track_provider_job(
+        self, tool: str, route: TaskRoute, label: str | None, result: HandlerResult
+    ) -> HandlerResult:
         if not isinstance(result, CallToolResult) or result.is_error:
             return result
         structured = _result_payload(result)
@@ -596,9 +675,10 @@ class Tasks(Extension):
             owner=store.current_owner(),
             job_id=job_id,
             job=dict(structured),
-            status_message=f"Submitted {job_id}",
             poll_interval_ms=route.poll_interval_ms,
+            label=label,
         )
+        record.status_message = _named(record, f"submitted {job_id}")
         try:
             await store.create(record)
         except Exception:  # noqa: BLE001 - the job is already submitted and billed; never lose its id
@@ -650,7 +730,7 @@ class Tasks(Extension):
         try:
             await _cancel_provider(record.kind, record.job_id)
         except Exception as exc:  # noqa: BLE001 - cooperative: the job may simply be past cancelling
-            record.status_message = f"Cancel not accepted: {exc}"[:300]
+            record.status_message = _named(record, f"cancel not accepted: {exc}")[:300]
             await store.save(record)
         return {}
 
@@ -667,8 +747,9 @@ class Tasks(Extension):
         record.status_message = None
         record.error = {
             "code": INTERNAL_ERROR,
-            "message": f"{record.tool} stopped reporting progress (the server that ran it restarted or died); "
-            "run it again",
+            "message": _named(
+                record, "stopped reporting progress (the server that ran it restarted or died); run it again"
+            ),
         }
         await store.save(record)
         return record
@@ -686,6 +767,7 @@ class Tasks(Extension):
                 poll = await _POLLERS[record.kind](job_id)
             except Exception as exc:  # noqa: BLE001 - classified: retried unless permanent
                 return await self._provider_error(record, job_id, "Status check", exc)
+            poll = _Poll(poll.status, _named(record, poll.message))
             if poll.status == "working":
                 if poll.message != record.status_message or record.failing_since is not None:
                     record.status_message = poll.message
@@ -694,12 +776,15 @@ class Tasks(Extension):
                 return record
             if poll.status == "done":
                 try:
-                    filename = await _download(record.kind, job_id)
+                    saved = await _download(record, job_id)
                 except Exception as exc:  # noqa: BLE001 - classified: retried unless permanent
                     return await self._provider_error(record, job_id, "Download", exc)
                 record.status = "completed"
-                record.result = _json_result({**(record.job or {}), "status": "completed", "file": filename})
-                record.status_message = f"Saved {filename}"
+                job = record.job or {}
+                record.result = _json_result(
+                    {**_core_fields(record, job, saved["file"]), **job, "status": "completed", **saved}
+                )
+                record.status_message = _named(record, f"saved {saved['file']}")
             elif poll.status == "tool_error":
                 record.status = "completed"
                 record.result = _error_result(poll.message)
@@ -726,7 +811,7 @@ class Tasks(Extension):
         permanent = _is_permanent(exc)
         if not permanent and now - (record.failing_since or now) < PROVIDER_RETRY_SECONDS:
             logger.warning("task %s: %s failed, will retry", record.task_id[:8], stage.lower(), exc_info=True)
-            record.status_message = f"{stage} failed, will retry: {exc}"[:300]
+            record.status_message = _named(record, f"{stage.lower()} failed, will retry: {exc}")[:300]
             if first:
                 try:
                     await store.save(record)  # persists failing_since, so the bound spans replicas
@@ -734,7 +819,7 @@ class Tasks(Extension):
                     logger.warning("task %s: could not record the failure", record.task_id[:8], exc_info=True)
             return record
         logger.warning("task %s: %s failed; ending the task", record.task_id[:8], stage.lower(), exc_info=True)
-        message = f"{job_id}: {stage.lower()} failed: {exc}"
+        message = _named(record, f"{job_id}: {stage.lower()} failed: {exc}")
         if not permanent:
             minutes = int((now - (record.failing_since or now)) // 60)
             message += (

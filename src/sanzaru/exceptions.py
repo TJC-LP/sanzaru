@@ -5,6 +5,20 @@ Migrated from mcp-server-whisper v1.1.0 by Richie Caputo (MIT license).
 """
 
 
+def leaf_errors(exc: BaseException) -> list[BaseException]:
+    """The real failures inside a (possibly nested) ExceptionGroup, or `[exc]` for any other error."""
+    if isinstance(exc, BaseExceptionGroup):
+        return [leaf for inner in exc.exceptions for leaf in leaf_errors(inner)]
+    return [exc]
+
+
+def describe_failure(exc: BaseException, limit: int = 3) -> str:
+    """An error's text for the caller. A task group's is its causes, not "unhandled errors in a TaskGroup"."""
+    messages = list(dict.fromkeys(str(leaf) or type(leaf).__name__ for leaf in leaf_errors(exc)))
+    shown = "; ".join(messages[:limit])
+    return f"{shown}; (+{len(messages) - limit} more)" if len(messages) > limit else shown
+
+
 class SanzaruError(Exception):
     """Base exception for all sanzaru errors."""
 

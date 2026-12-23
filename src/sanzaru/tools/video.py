@@ -39,7 +39,7 @@ from ..higgsfield.types import TERMINAL_STATES, RequestStatus
 from ..storage import get_storage
 from ..storage.protocol import PathType
 from ..types import DownloadResult, VideoFile
-from ..utils import generate_filename
+from ..utils import generate_filename, refuse_task_id
 from ..video_models import DEFAULT_VIDEO_MODEL, Operation, build_arguments, build_raw_arguments, resolve_model
 
 _PLACEHOLDER = "https://placeholder.invalid/{}"
@@ -136,6 +136,8 @@ async def _submit_job(
 ) -> VideoJob:
     if max_cost_usd is not None and max_cost_usd <= 0:
         raise ValueError(f"max_cost_usd must be positive, got {max_cost_usd}")
+    for item in inputs:
+        refuse_task_id(item.name, "source_video" if item.role == "video" else "reference_image")
     spec = resolve_model(model)
     if spec is None and operation in ("edit", "extend"):
         raise ValueError(

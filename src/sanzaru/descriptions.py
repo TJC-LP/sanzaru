@@ -32,9 +32,9 @@ Check output with `inspect_image` / `inspect_video_frame`; present it with `view
 #: Appended to SERVER_INSTRUCTIONS when SANZARU_TASKS is on.
 TASKS_INSTRUCTIONS = """
 
-Tasks: on a client with MCP tasks, slow calls (video, create_image, podcasts) may
-return a task. The client delivers the result (a video
-task's includes the saved `file`): skip wait_for and get_*_status, and never re-submit."""
+Tasks: on a client with MCP tasks, slow calls (video, create_image, podcasts) return a task
+and the client delivers the result: skip wait_for and get_*_status, never re-submit. When one
+lands, inspect its `file`, then view_media it."""
 
 
 # ==================== VIDEO TOOL DESCRIPTIONS ====================
@@ -298,6 +298,8 @@ Parameters:
   * Defines which region of first input image to edit
   * Transparent = edit this area, black = keep original
   * Requires input_images parameter
+- filename: Name to save the finished image under, e.g. "logo_blue.png" (optional). Set it when
+  starting several at once, to tell them apart. The extension must match output_format (png)
 
 """
     + _IMAGE_MODELS_SUMMARY
@@ -368,7 +370,7 @@ Workflows:
    create_image("a new cat", previous_response_id=prev.id,
                 tool_config={"type": "image_generation", "action": "generate"})
 
-Returns ImageResponse with: id, status, created_at"""
+Returns ImageResponse with: id, status, created_at (and filename, when you gave one)"""
 )
 
 GET_IMAGE_STATUS = """Check the status of one create_image job.
@@ -387,7 +389,7 @@ The image is saved to IMAGE_PATH and can immediately be used with create_video.
 
 Parameters:
 - response_id: The response ID from create_image (required)
-- filename: Custom filename (optional, auto-generates if not provided)
+- filename: Custom filename (optional; defaults to the one given to create_image, else auto-generated)
 
 Returns ImageDownloadResult with: filename, size, format"""
 
@@ -789,6 +791,8 @@ Parameters:
 
 Returns TTSResult with:
 - output_file: Name of the generated audio file (use this exact filename in follow-up calls like view_media)
+- warnings: Empty when all is well. Otherwise tell the user: the audio may not match the text (long
+  passages that repeat themselves, such as contracts, are the usual cause)
 
 Example workflows:
 1. Basic TTS:
@@ -1008,6 +1012,7 @@ A 10-minute podcast needs ~1500 words of content.
   found in the audio; false when any segment was missing OR could not be checked at all. Read
   `segment_verdicts` to tell the two apart — the episode is written either way.
 - verify_retries: Segments re-rendered because verification flagged them
+- warnings: Segments whose reading never matched the script or could not be checked. Tell the user
 - segment_verdicts: Per segment: `ok` (no problem found), `checked` (actually transcribed and
   compared), `reason` (`tail_missing` | `segment_missing` | `diverged`, or `not_transcribed` |
   `too_large_to_verify` when `checked` is false), `similarity`, `retried`
@@ -1066,7 +1071,7 @@ unscripted, generated conversation (or asks for simulate_podcast by name).
 Nothing here is scripted. Each host is a `gpt-realtime` session with a persona; a producer
 gives one host the floor at a time and plays that audio into the other hosts' ears, so they
 respond to what was actually said, including delivery and timing. The conversation is an
-OUTPUT of this tool, not an input — the transcript comes back in the result.
+OUTPUT of this tool, not an input — the transcript is saved beside the episode.
 
 **Which podcast tool to use:**
 - `generate_podcast` with ElevenLabs + render_mode="dialogue" + verify — RECOMMENDED for
@@ -1082,7 +1087,10 @@ OUTPUT of this tool, not an input — the transcript comes back in the result.
 **COST WARNING.** This is the most expensive tool in sanzaru. A 12-minute episode runs
 roughly $0.40 on gpt-realtime-2.1-mini and ~$3 on gpt-realtime-2.1. ALWAYS call once with
 `dry_run: true` first — it plans the episode and projects turns, duration, tokens and
-dollars without recording anything or spending audio tokens. Set `max_cost_usd` on the real
+dollars without recording anything or spending audio tokens. **Pass the `rundown` it returns
+to the real call.** A `premise` is planned afresh each time, so without it you record a
+different episode than the one you priced. The projection is an estimate (one measured
+run came in 27% over it), so leave room in the cap. Set `max_cost_usd` on the real
 call. Prefer `model: "gpt-realtime-2.1-mini"` unless the user asked for maximum quality.
 
 **Two ways in:**
@@ -1224,6 +1232,10 @@ models reported saying (catches dropped audio), and a judge model reading the tr
 against the brief (catches skipped talking points, drift, and acts repeating each other —
 the characteristic failure of parallel recording). `result.qc.flagged_acts` names anything
 worth a listen; `qc_retry: true` re-records just those.
+
+**Result.** `qc` comes first, with the flagged acts and a `next_step` for re-recording them. The
+transcript and rundown are written to `transcript_file` and `rundown_file` in the audio
+directory; pass `details: true` (beside `brief`, not inside it) to get both inline instead.
 
 **Validation.** The brief is schema-checked before anything runs, so a bad episode fails in
 milliseconds rather than mid-recording. Rejected outright: duplicate act or host ids (they would

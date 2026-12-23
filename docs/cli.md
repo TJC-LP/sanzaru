@@ -46,7 +46,7 @@ Higgsfield:
 | `over_budget` | 2 | the estimate is over `--max-cost` (or no price exists while a cap is set) — **nothing was submitted or charged**; `error` carries `estimate_usd`, `limit_usd`, `basis` |
 | `usage` | 2 | Higgsfield rejected the arguments (400/422) |
 | `config` | 3 | `HF_KEY` missing, malformed, or rejected (401) |
-| `concurrency_limit` | 1 | the account already has 4 jobs in flight (the Higgsfield app counts too); nothing was created, so resubmitting is safe — `--retry-busy` does it for you |
+| `concurrency_limit` | 1 | the account already has as many jobs in flight as Higgsfield allows (its app counts too); nothing was created, so resubmitting is safe — `--retry-busy` does it for you |
 | `insufficient_credits` | 1 | the API balance is empty (403). It is prepaid and **separate from a Higgsfield app subscription** — top up in the API console |
 | `model_unavailable` | 1 | the model is temporarily blocked or disabled (423/503) |
 | `api_error` | 1 | anything else; `maybe_submitted: true` when the submit failed *after* it was sent — check before resubmitting |
@@ -196,7 +196,7 @@ never use it and never carry the key.
 | `models [--catalog]` | The curated models with ranges and price notes; `--catalog` lists every video model the API offers |
 | `files` | Locally downloaded videos (`--pattern/--type/--sort/--order/--limit`) |
 
-`--retry-busy DURATION` retries **only** the account-concurrency rejection (4 jobs in flight,
+`--retry-busy DURATION` retries **only** the account-concurrency rejection (too many jobs in flight,
 shared with the Higgsfield app), which guarantees no job was created — never a failed submit that
 might have gone through. An `hf_…` id works anywhere a source or start frame is expected, reusing
 that job's output without a download.

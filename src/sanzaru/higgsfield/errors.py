@@ -42,11 +42,6 @@ _KIND_BY_STATUS: dict[int, ErrorKind] = {
 
 _CONCURRENCY_DETAIL = re.compile(r"maximum number of concurrent requests", re.IGNORECASE)
 
-CONCURRENCY_LIMIT = 4
-"""Higgsfield's documented per-account cap on queued + processing requests.
-It is enforced server-side and shared with the Higgsfield app and connector,
-so no local limiter can guarantee it — it is surfaced, not prevented."""
-
 
 class HiggsfieldAPIError(SanzaruError):
     """An HTTP or transport failure talking to api.higgsfield.ai."""
@@ -68,7 +63,7 @@ class HiggsfieldAPIError(SanzaruError):
 
 
 class HiggsfieldConcurrencyError(HiggsfieldAPIError):
-    """The account already has `CONCURRENCY_LIMIT` jobs queued or processing.
+    """The account already has as many jobs queued or processing as Higgsfield allows.
 
     A rejected submit created nothing and charged nothing, so resubmitting
     after a running job finishes is safe — unlike most submit failures.
@@ -103,8 +98,8 @@ def error_from_response(status_code: int, detail: str) -> HiggsfieldAPIError:
     detail = detail[:500]
     if status_code == 400 and _CONCURRENCY_DETAIL.search(detail):
         return HiggsfieldConcurrencyError(
-            f"Higgsfield allows {CONCURRENCY_LIMIT} jobs in flight per account (the Higgsfield app counts too). "
-            "Wait for a running job to finish (wait_for), then resubmit — nothing was charged.",
+            f"Higgsfield refused another job while this account has others in flight ({detail}). The app's jobs count "
+            "too. Wait for a running job to finish (wait_for), then resubmit — nothing was charged.",
             status_code=status_code,
             detail=detail,
             kind="concurrency",
