@@ -19,6 +19,7 @@ from sanzaru.exceptions import TTSAPIError
 pytestmark = [pytest.mark.audio, pytest.mark.unit]
 
 PCM = b"\x01\x00" * 240
+SCRIPT = "<the script, read faithfully>"
 
 
 def _event(type_: str, **fields: object) -> SimpleNamespace:
@@ -106,6 +107,26 @@ def fast(monkeypatch):
     monkeypatch.setattr(op, "_BACKOFF_SECONDS", 0.0)
     # Encoding is mixdown's job and needs ffmpeg; this file tests the protocol.
     monkeypatch.setattr("sanzaru.audio.realtime.mixdown.encode_pcm", lambda pcm: b"MP3:" + pcm)
+
+
+@pytest.fixture(autouse=True)
+def heard(monkeypatch):
+    """What the listening pass hears, one entry per render; empty means it matched the text."""
+    queue: list[str | BaseException] = []
+    calls: list[bytes] = []
+
+    async def transcribe(audio: bytes, filename: str) -> str:
+        calls.append(audio)
+        said = queue.pop(0) if queue else None
+        if isinstance(said, BaseException):
+            raise said
+        return said if said is not None else SCRIPT
+
+    monkeypatch.setattr(op, "transcribe_bytes", transcribe)
+    # Only TestTheAudioCheck scripts what was heard; elsewhere the audio matches.
+    real = op.misread_passages
+    monkeypatch.setattr(op, "misread_passages", lambda text, said: real(text, text if said is SCRIPT else said))
+    return SimpleNamespace(queue=queue, calls=calls)
 
 
 def _install(monkeypatch, client: FakeClient) -> FakeClient:
@@ -231,6 +252,84 @@ class TestTheTranscriptCheck:
         await op.OpenAITTSProvider().synthesize_chunk(_request())
 
         assert len(client.models) == 2
+
+
+class TestTheAudioCheck:
+    """The model's transcript omits words its audio says (2026-12-23), so the audio is transcribed too."""
+
+    PREAMBLE = "All right, let me read that script aloud exactly as written. "
+    TEXT = "The quarterly review covers logistics, healthcare and industrial technology."
+
+    @pytest.mark.anyio
+    async def test_a_spoken_introduction_the_transcript_hides_is_rendered_again(self, monkeypatch, heard):
+        client = _install(monkeypatch, FakeClient(_read_back))
+        heard.queue[:] = [self.PREAMBLE + self.TEXT, self.TEXT]
+
+        audio = await op.OpenAITTSProvider().synthesize_chunk(_request(text=self.TEXT))
+
+        assert len(client.models) == 2
+        assert heard.calls[-1] == audio  # what was checked is what is returned
+
+    @pytest.mark.anyio
+    async def test_dropped_words_are_rendered_again(self, monkeypatch, heard):
+        client = _install(monkeypatch, FakeClient(_read_back))
+        heard.queue[:] = ["The quarterly review covers logistics.", self.TEXT]
+
+        await op.OpenAITTSProvider().synthesize_chunk(_request(text=self.TEXT))
+
+        assert len(client.models) == 2
+
+    @pytest.mark.anyio
+    async def test_the_closest_take_is_kept_when_none_match(self, monkeypatch, heard, caplog):
+        """The listener errs on the same repetitive text the reader does; that must not cost the episode."""
+        takes = iter([b"\x01\x00", b"\x02\x00", b"\x03\x00"])
+
+        def read(conn):
+            return [
+                _event("response.output_audio.delta", delta=base64.b64encode(next(takes)).decode()),
+                _event("response.output_audio_transcript.done", transcript=conn.script_text()),
+                _event("response.done", response=SimpleNamespace(status="completed", usage=None)),
+            ]
+
+        client = _install(monkeypatch, FakeClient(read))
+        heard.queue[:] = [self.PREAMBLE + self.TEXT, "Okay, here it is. " + self.TEXT, self.PREAMBLE * 2 + self.TEXT]
+
+        audio = await op.OpenAITTSProvider().synthesize_chunk(_request(text=self.TEXT))
+
+        assert len(client.models) == op.READ_ATTEMPTS
+        assert audio == b"MP3:\x02\x00"
+        assert "keeping the closest of 3 takes" in caplog.text
+
+    @pytest.mark.anyio
+    async def test_a_flagged_take_outlives_a_later_connection_failure(self, monkeypatch, heard):
+        client = _install(monkeypatch, FakeClient(_read_back, OSError("reset")))
+        heard.queue[:] = [self.PREAMBLE + self.TEXT]
+
+        assert await op.OpenAITTSProvider().synthesize_chunk(_request(text=self.TEXT)) == b"MP3:" + PCM
+        assert len(client.models) == op.READ_ATTEMPTS
+
+    @pytest.mark.anyio
+    async def test_a_failed_transcription_keeps_the_paid_render(self, monkeypatch, heard, caplog):
+        client = _install(monkeypatch, FakeClient(_read_back))
+        heard.queue[:] = [RuntimeError("429")]
+
+        assert await op.OpenAITTSProvider().synthesize_chunk(_request()) == b"MP3:" + PCM
+        assert len(client.models) == 1
+        assert "unchecked" in caplog.text
+
+    @pytest.mark.anyio
+    async def test_a_stalled_transcription_does_not_hold_the_slot(self, monkeypatch):
+        import anyio
+
+        async def hang(audio: bytes, filename: str) -> str:
+            await anyio.sleep_forever()
+            return ""
+
+        _install(monkeypatch, FakeClient(_read_back))
+        monkeypatch.setattr(op, "transcribe_bytes", hang)
+        monkeypatch.setattr(op, "_LISTEN_TIMEOUT_SECONDS", 0.05)
+
+        assert await op.OpenAITTSProvider().synthesize_chunk(_request()) == b"MP3:" + PCM
 
 
 class TestFailures:

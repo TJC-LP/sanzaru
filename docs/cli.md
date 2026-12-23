@@ -25,7 +25,7 @@ one envelope per line (JSONL) in completion order. **stderr** carries progress, 
 human-readable hints. A TTY only switches formatting (pretty vs compact), never structure.
 
 ```json
-{"v": 1, "ok": true,  "command": "video.create", "result": {"id": "hf_1c9e…", "cost": {"usd": 0.92, "basis": "local_table"}, "...": "...", "file": {"path": "/abs/clip.mp4", "bytes": 4821193}}, "elapsed_s": 84.2}
+{"v": 1, "ok": true,  "command": "video.create", "result": {"id": "hf_1c9e…", "cost": {"usd": 0.92, "basis": "api_rate"}, "...": "...", "file": {"path": "/abs/clip.mp4", "bytes": 4821193}}, "elapsed_s": 84.2}
 {"v": 1, "ok": false, "command": "video.wait", "error": {"type": "timeout", "message": "..."}, "resume": "sanzaru video wait hf_1c9e… --download -o ./clip.mp4", "id": "hf_1c9e…", "last_status": "in_progress"}
 ```
 
@@ -203,9 +203,9 @@ that job's output without a download.
 
 | Model | Durations | Price (2026-09-28, before discounts) |
 |---|---|---|
-| `seedance-2.5` (default) | 4–30 s, 480p/720p, 6 aspect ratios | ~$0.46/s @720p, ~$0.21/s @480p; edit/extend ~$0.28/s of source+output @720p |
-| `kling-3.0-std` / `-pro` / `-4k` | 3–15 s, 16:9/9:16/1:1, end frame | ~$0.35 / $0.46 / $1.16 per 5 s |
-| `kling-3.0-turbo` | 3–15 s | ~$0.31 per 5 s |
+| `seedance-2.5` (default) | 4–30 s, 480p/720p, 6 aspect ratios | ~$0.26/s @720p, ~$0.12/s @480p; edit/extend ~$0.33/s @720p |
+| `kling-3.0-std` / `-pro` / `-4k` | 3–15 s, 16:9/9:16/1:1, end frame | ~$0.54 / $0.72 / $1.58 per 5 s (std/pro cheaper with `--no-audio`) |
+| `kling-3.0-turbo` | 3–15 s | ~$0.42–0.52 per 5 s |
 
 With `--image`, keep the prompt motion-only — the image already carries character, setting, and
 style — and crop it to the shape you want first (`image prepare --aspect-ratio`), since

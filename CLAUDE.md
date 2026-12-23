@@ -232,6 +232,16 @@ recipe, so each of these rules is a measurement (2026-12-09, ~650 sessions), and
   "Go to the CLI." read as "Go to the" then passed.
   Connection failures share that loop: the HTTP client's retries do not cover a WebSocket, and
   "timed out during opening handshake" happened 3 times in 288 sessions.
+- **The transcript is not proof of what the audio says, so the audio is transcribed too**
+  (`_misreading`, 2026-12-23). The model sometimes speaks an introduction of its own ("All right, let
+  me read that script aloud, exactly as written.") that its transcript omits: 2 of 173 chunks of ~600
+  characters, 2 of 18 longer readings, every one scoring ≥ 0.997 by `read_coverage`.
+  `verification.misread_passages` flags runs of three or more words added or dropped, with room for
+  tokens that expand when spoken (URLs, `72°F`); on 304 takes it flagged 3, all real misreadings.
+  Unlike the transcript check it **never fails the chunk**: the listener errs on the same repetitive
+  text that trips the reader, so after the last attempt the closest take is returned with a warning,
+  and a transcription that fails or stalls returns the render unchecked. Near-identical paragraphs
+  that differ only in a number can still come back with the wrong one.
 - **`max_output_tokens` is `"inf"`.** A 4000-character chunk is ~4.8k audio plus ~1.1k transcript
   tokens, past the 4096 a numeric cap allows; such chunks read through to the last word.
 - **Old names keep working.** `gpt-4o-mini-tts`/`tts-1*` (snapshots included, by prefix) map to the
@@ -609,10 +619,16 @@ Load-bearing invariants — each one closed a specific way to lose money or leak
   placeholder input URLs (`/estimate` does not fetch inputs; it validates ranges but ignores
   unknown keys), enforces `max_cost_usd`, and only then uploads and submits. A refused job or a
   dry run uploads nothing.
-- **Seedance is priced locally** (`higgsfield/pricing.py`) because its `/estimate` answers in
-  prose: tokens = ceil(w·h·(input+generated s)·24/1024) at $0.0214/1k (480/720p) reproduces the
-  published $0.4622/s @720p; jobs with a video input (edit, extend) bill input + output at **0.6×**.
-  A cap over a job nothing can price refuses (`UnpricedVideoError`), never proceeds uncapped.
+- **The price is read from the estimate, and the table is only a fallback** (`higgsfield/pricing.py`).
+  `/estimate` answers with a number or, since late 2026 for every curated model, with prose:
+  per-second rates and the formula. `described_rates` parses that strictly (a known unit, a known
+  formula, every dollar figure accounted for); anything unfamiliar falls back to `FALLBACK_RATES`
+  rather than being guessed. The table used to come first, and it hid the live rate printed beside
+  it: Seedance was over-estimated 1.7x and Kling, which had no row, was refused under any cap. An
+  unstated tier is priced at the dearest it could be (Kling with `audio` unset bills as sound on).
+  An edit bills its source's length rounded up, an extend only the seconds it adds, a multi-shot job
+  the sum of its shots. A cap over a job nothing can price refuses (`UnpricedVideoError`), never
+  proceeds uncapped.
 - **The concurrency cap answers 400, not 429.** 4 jobs in flight per account, server-side and
   shared with the Higgsfield app — a local limiter cannot enforce it, so it surfaces as
   `HiggsfieldConcurrencyError` (a rejected submit created nothing; resubmitting is safe).
@@ -888,8 +904,6 @@ HF_KEY="key_id:key_secret"
 SANZARU_HIGGSFIELD_MAX_CONCURRENCY=4   # local fan-out bound (uploads/downloads/waits); the
                                        # account's 4-in-flight cap is server-side
 SANZARU_HIGGSFIELD_MAX_UPLOAD_MB=200   # refuse larger inputs before reading them
-# SANZARU_HIGGSFIELD_PRICE_SEEDANCE_2_5=0.0214[,0.0234]  # override the local Seedance rate
-#                                        (USD per 1k tokens; exported only, never read from .env)
 
 # ElevenLabs TTS provider — needs `uv pip install 'sanzaru[elevenlabs]'`
 ELEVENLABS_API_KEY="..."
@@ -1216,11 +1230,11 @@ arguments rather than read from server settings (`mcp.settings.stateless_http` a
 
 Curated models (`video_models.VIDEO_MODELS`; any other catalog slug works as a raw passthrough):
 
-| id | durations | notes | price (measured 2026-09-28, before discounts) |
+| id | durations | notes | price (published 2026-12-23, before discounts) |
 |---|---|---|---|
-| `seedance-2.5` (default) | 4–30 s | 480p/720p, 6 aspect ratios, audio, **edit + extend** | ~$0.46/s @720p, ~$0.21/s @480p; edit/extend bill source+output at 0.6× (~$0.28/s @720p) |
-| `kling-3.0-std` / `-pro` / `-4k` | 3–15 s | 16:9/9:16/1:1, audio (`sound`), end frame (`last_image_url`), tier fixes resolution | ~$0.35 / $0.46 / $1.16 per 5 s |
-| `kling-3.0-turbo` | 3–15 s | fastest; no end frame or audio switch | ~$0.31 per 5 s |
+| `seedance-2.5` (default) | 4–30 s | 480p/720p, 6 aspect ratios, audio, **edit + extend** | ~$0.26/s @720p, ~$0.12/s @480p; edit (source length) and extend (added seconds) ~$0.33/s @720p, ~$0.14/s @480p |
+| `kling-3.0-std` / `-pro` / `-4k` | 3–15 s | 16:9/9:16/1:1, audio (`sound`), end frame (`last_image_url`), tier fixes resolution | ~$0.54 / $0.72 / $1.58 per 5 s ($0.36 / $0.48 with sound off on std / pro) |
+| `kling-3.0-turbo` | 3–15 s | fastest; no end frame or audio switch | ~$0.42–0.52 per 5 s |
 
 Per-model rules live in `video_models.py` (`build_arguments` refuses bad values before any network
 call); each spec carries a `verified` date. The catalog (`GET /models`, undocumented) lists 66

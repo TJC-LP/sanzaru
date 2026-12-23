@@ -142,12 +142,12 @@ VIDEO_MODELS: dict[str, VideoModelSpec] = {
             "extend": frozenset({"bitrate_mode", "video_urls", "audio_urls"}),
         },
         verified="2026-09-28",
-        price_note="~$0.46/s at 720p, ~$0.21/s at 480p (edit/extend also bill the source clip)",
+        price_note="~$0.26/s at 720p, ~$0.12/s at 480p (edit/extend ~$0.33/s, ~$0.14/s)",
         reference_images_ops=frozenset({"edit", "extend"}),
     ),
-    "kling-3.0-std": _kling("std", "~$0.35 per 5 s"),
-    "kling-3.0-pro": _kling("pro", "~$0.46 per 5 s"),
-    "kling-3.0-4k": _kling("4k", "~$1.16 per 5 s"),
+    "kling-3.0-std": _kling("std", "~$0.54 per 5 s, $0.36 without sound"),
+    "kling-3.0-pro": _kling("pro", "~$0.72 per 5 s, $0.48 without sound"),
+    "kling-3.0-4k": _kling("4k", "~$1.58 per 5 s"),
     # Turbo's schema was not read: only its slugs and price were confirmed, so
     # it gets no audio or end-frame mapping and no extra keys. Anything more is
     # reachable through the raw slug until someone verifies it.
@@ -170,7 +170,7 @@ VIDEO_MODELS: dict[str, VideoModelSpec] = {
         prompt_required_ops=frozenset({"text", "image"}),
         extra_keys={"text": frozenset(), "image": frozenset()},
         verified="2026-09-28 (slugs and price only)",
-        price_note="~$0.31 per 5 s",
+        price_note="~$0.42-0.52 per 5 s",
     ),
 }
 

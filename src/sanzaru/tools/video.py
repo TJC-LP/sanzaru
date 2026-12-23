@@ -11,9 +11,8 @@ for about a week, so the copy is the durable one.
 Every submit is priced first. A curated model is validated locally before any
 request; the job is then estimated (free, and done with placeholder URLs, so a
 refused job uploads nothing), `max_cost_usd` is enforced, and only then are
-the inputs uploaded and the job submitted. Seedance's estimate endpoint
-answers in prose, so its price comes from the local table in
-`higgsfield/pricing.py`.
+the inputs uploaded and the job submitted. The estimate endpoint may answer
+with per-second rates in prose; `higgsfield/pricing.py` reads them.
 
 A source video or reference image may be a local filename *or* the `hf_…` id
 of an earlier completed job, whose output URL is used directly — chaining an
@@ -35,7 +34,7 @@ from ..higgsfield.errors import HiggsfieldAPIError
 from ..higgsfield.ids import JOB_PREFIX, to_job_id, to_request_id
 from ..higgsfield.limits import make_limiter, max_upload_bytes
 from ..higgsfield.media import content_type_for, probe_duration, remote_mp4_duration
-from ..higgsfield.pricing import VideoCost, enforce_cap, local_estimate, resolve_cost
+from ..higgsfield.pricing import FALLBACK_RATES, VideoCost, billed_seconds, enforce_cap, resolve_cost
 from ..higgsfield.types import TERMINAL_STATES, RequestStatus
 from ..storage import get_storage
 from ..storage.protocol import PathType
@@ -180,8 +179,8 @@ async def _submit_job(
         placeholders.setdefault(item.role, []).append(_PLACEHOLDER.format(index))
     slug, draft = build(placeholders)
 
-    # 2. Read stored inputs and measure the source video, which edit/extend
-    #    bill for. A job-id input resolves to its output URL here (reused at
+    # 2. Read stored inputs and measure an edit's source video, whose length is
+    #    what an edit bills (an extend bills only what it adds). A job-id input resolves to its output URL here (reused at
     #    submit); a job-id *source* is measured with two small ranged reads of
     #    that output — its moov atom sits after mdat — rather than a download.
     client = get_higgsfield_client()
@@ -191,16 +190,15 @@ async def _submit_job(
     for index, item in enumerate(inputs):
         if _is_job_id(item.name):
             urls[index] = await _job_output_url(item.name)
-            if item.role == "video":
+            if item.role == "video" and operation == "edit":
                 input_seconds = await remote_mp4_duration(functools.partial(client.fetch_range, urls[index]))
             continue
         data[index] = await _read_input(item)
-        if item.role == "video":
+        if item.role == "video" and operation == "edit":
             input_seconds = await probe_duration("video", item.name, data[index][0])
 
     # 3. Price with the placeholders (the estimate endpoint does not fetch
     #    inputs), so an over-budget job is refused before any upload.
-    local = local_estimate(spec.family, operation, draft, input_seconds) if spec else None
     try:
         remote = await client.estimate(slug, draft)
         estimate_failed = False
@@ -209,7 +207,19 @@ async def _submit_job(
             raise ValueError(f"Higgsfield rejected the arguments for {slug}: {exc.detail}") from exc
         logger.warning("Higgsfield estimate failed for %s: %s", slug, exc)
         remote, estimate_failed = None, True
-    cost = resolve_cost(remote, local, estimate_failed=estimate_failed)
+    cost = resolve_cost(
+        remote,
+        fallback=FALLBACK_RATES.get((spec.id, operation)) if spec else None,
+        seconds=billed_seconds(
+            operation,
+            draft,
+            default_duration=spec.default_duration if spec else None,
+            input_video_seconds=input_seconds,
+        ),
+        arguments=draft,
+        default_resolution=spec.default_resolution if spec else None,
+        estimate_failed=estimate_failed,
+    )
     enforce_cap(cost, max_cost_usd, model)
 
     shown: dict[str, list[str]] = {}
@@ -327,8 +337,8 @@ async def edit_video(
 ) -> VideoJob:
     """Re-render `source_video` per `prompt`; the output keeps the source's length and framing.
 
-    The source is billed as well as the output, so an edit costs roughly twice
-    the source's duration (at Seedance's 0.6x video-input rate).
+    Billed for the source's length, rounded up to a whole second, at Seedance's
+    video-input rate (about 1.2x the text-to-video one).
     """
     inputs = [_Input("video", source_video, "video")]
     inputs += [_Input("reference", name, "image") for name in reference_images or []]
@@ -359,7 +369,7 @@ async def extend_video(
     max_cost_usd: float | None = None,
     dry_run: bool = False,
 ) -> VideoJob:
-    """Continue `source_video` by `duration` seconds. The source is billed too."""
+    """Continue `source_video` by `duration` seconds. Only the added seconds are billed."""
     inputs = [_Input("video", source_video, "video")]
     inputs += [_Input("reference", name, "image") for name in reference_images or []]
     return await _submit_job(

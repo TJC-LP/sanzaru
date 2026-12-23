@@ -905,3 +905,12 @@ async def test_read_range_accepts_full_and_partial_content(backend, mocker, mock
     mocker.patch.object(backend._client, "get", return_value=_resp(status, content=b"0123456789"))
 
     assert await backend.read_range("video", "clip.mp4", offset=0, length=10) == b"0123456789"
+
+
+@pytest.mark.anyio
+async def test_check_writable_refuses_a_bad_name_without_a_request(backend, mocker):
+    send = mocker.patch.object(backend._client, "send", new=mocker.AsyncMock())
+    with pytest.raises(ValueError, match="traversal"):
+        await backend.check_writable("audio", "../../x.mp3")
+    await backend.check_writable("audio", "fine.mp3")
+    send.assert_not_called()

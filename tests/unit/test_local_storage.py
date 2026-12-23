@@ -538,3 +538,21 @@ class TestPlantedSymlinksAreRefusedBeforeTheOpen:
         with pytest.raises(ValueError, match="cannot be a symbolic link"):
             await storage.write("audio", "out.mp3", b"attacker")
         assert planted.read_bytes() == b'{"manifest": true}'
+
+
+@pytest.mark.anyio
+async def test_check_writable_refuses_what_write_would_and_writes_nothing(tmp_path):
+    backend = LocalStorageBackend(path_overrides={"audio": tmp_path})
+    (tmp_path / "taken").mkdir()
+    for name in ("../../x.mp3", "missing/x.mp3", "taken"):
+        with pytest.raises(ValueError):
+            await backend.check_writable("audio", name)
+    await backend.check_writable("audio", "fine.mp3")
+    assert [f.name for f in tmp_path.iterdir()] == ["taken"]
+
+
+@pytest.mark.anyio
+async def test_check_writable_refuses_a_planted_link(tmp_path):
+    (tmp_path / "x.mp3").symlink_to(tmp_path / "elsewhere.mp3")
+    with pytest.raises(ValueError):
+        await LocalStorageBackend(path_overrides={"audio": tmp_path}).check_writable("audio", "x.mp3")

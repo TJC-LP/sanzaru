@@ -24,7 +24,7 @@ video = create_video(
     prompt="The astronaut turns and walks toward the horizon",
     reference_image="astronaut_1280x720.png",
     duration=8,
-    max_cost_usd=5,            # Seedance 2.5 @720p is ~$0.46/s
+    max_cost_usd=5,            # Seedance 2.5 @720p is ~$0.26/s
 )
 
 # Step 4: Wait and download in one call (no polling loop)

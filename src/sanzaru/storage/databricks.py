@@ -339,6 +339,11 @@ class DatabricksVolumesBackend:
         _check_response(resp, "write", safe)
         return self.resolve_display_path(path_type, filename)
 
+    async def check_writable(self, path_type: PathType, filename: str) -> None:
+        # `_file_url` also resolves the per-user prefix, so a request with no
+        # identity on a deployment that requires one is refused here too.
+        self._file_url(path_type, filename)
+
     async def write_stream(self, path_type: PathType, filename: str, chunks: AsyncIterator[bytes]) -> str:
         """Write file from an async byte-chunk stream.
 

@@ -456,7 +456,7 @@ async def video_edit(
 
     \b
     SOURCE is an MP4 (path or media-dir filename) or the hf_… id of a completed
-    job. The source is billed as well as the output — about twice its length.
+    job. Billed for the source's length, rounded up to a second.
     """
     from ..tools import video as video_tools
 
@@ -520,7 +520,7 @@ async def video_extend(
     timeout_arg: str | None,
     poll_arg: str | None,
 ) -> int:
-    """Continue SOURCE by --duration seconds (async). The source is billed too.
+    """Continue SOURCE by --duration seconds (async). Only the added seconds are billed.
 
     \b
     SOURCE is an MP4 (path or media-dir filename) or the hf_… id of a completed job.
