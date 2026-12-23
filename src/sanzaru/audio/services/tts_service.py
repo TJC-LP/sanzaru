@@ -40,7 +40,7 @@ class TTSService:
             model: TTS model. Defaults to the selected provider's default.
             voice: Voice to use. OpenAI takes a named voice; ElevenLabs takes a voice id.
             instructions: Optional style direction. OpenAI-only — ElevenLabs ignores it.
-            speed: Speech speed (0.25-4.0 on OpenAI, 0.7-1.2 on ElevenLabs).
+            speed: Speech speed (0.25-1.5 on OpenAI, 0.7-1.2 on ElevenLabs).
             provider: "openai" (default) or "elevenlabs".
             voice_settings: ElevenLabs voice tuning. Rejected by the OpenAI provider.
 

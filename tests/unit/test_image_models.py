@@ -21,9 +21,6 @@ class TestCapabilitiesLookup:
             ("gpt-image-2.5-sunburst-2026-09-08", "gpt-image-2.5"),
             ("gpt-image-2", "gpt-image-2"),
             ("gpt-image-2-2026-04-21", "gpt-image-2"),
-            ("gpt-image-1.5", "gpt-image-1.5"),
-            ("gpt-image-1", "gpt-image-1"),
-            ("gpt-image-1-mini", "gpt-image-1-mini"),
         ],
     )
     def test_snapshots_resolve_to_their_family(self, model, family):
@@ -31,12 +28,24 @@ class TestCapabilitiesLookup:
         assert caps is not None
         assert caps.family == family
 
-    def test_gpt_image_1_5_is_not_mistaken_for_gpt_image_1(self):
-        """Longest prefix wins: "gpt-image-1" is a prefix of "gpt-image-1.5"."""
-        assert capabilities_for("gpt-image-1.5").family == "gpt-image-1.5"
-        assert capabilities_for("gpt-image-1-mini").family == "gpt-image-1-mini"
+    def test_gpt_image_2_5_is_not_mistaken_for_gpt_image_2(self):
+        """Longest prefix wins: "gpt-image-2" is a prefix of "gpt-image-2.5-flare"."""
+        assert capabilities_for("gpt-image-2.5-flare").family == "gpt-image-2.5"
 
-    @pytest.mark.parametrize("model", ["dall-e-3", "dall-e-2", "gpt-image-9-nova"])
+    @pytest.mark.parametrize(
+        "model",
+        [
+            "gpt-image-9-nova",
+            # Shut down by OpenAI (2026-05-12 .. 2026-12-01): no row any more, so a
+            # call naming one reaches the API and gets its rejection verbatim.
+            "dall-e-3",
+            "dall-e-2",
+            "gpt-image-1",
+            "gpt-image-1.5",
+            "gpt-image-1-mini",
+            "chatgpt-image-latest",
+        ],
+    )
     def test_unknown_models_get_no_client_side_rules(self, model):
         assert capabilities_for(model) is None
         check_background(model, "transparent")
@@ -59,13 +68,18 @@ class TestBackgroundRule:
         with pytest.raises(ValueError, match="gpt-image-2 does not support transparent"):
             check_background(model, "transparent")
 
-    @pytest.mark.parametrize("model", ["gpt-image-2.5-flare", "gpt-image-2.5-sunburst", "gpt-image-1.5", "gpt-image-1"])
+    @pytest.mark.parametrize("model", ["gpt-image-2.6-flare", "gpt-image-2.5-flare", "gpt-image-2.5-sunburst"])
     def test_transparent_capable_models_pass(self, model):
         check_background(model, "transparent")
 
     def test_the_error_names_a_model_that_can_do_it(self):
         with pytest.raises(ValueError, match=r"e\.g\. gpt-image-2\.6-flare"):
             check_background("gpt-image-2", "transparent")
+
+    def test_the_error_does_not_recommend_a_shut_down_model(self):
+        with pytest.raises(ValueError) as excinfo:
+            check_background("gpt-image-2", "transparent")
+        assert "gpt-image-1" not in str(excinfo.value)
 
     @pytest.mark.parametrize("background", ["auto", "opaque", None])
     def test_non_transparent_backgrounds_never_raise(self, background):
@@ -80,12 +94,10 @@ class TestQualityRule:
         check_quality("gpt-image-2.5-sunburst-2026-09-08", quality)
         with pytest.raises(ValueError, match=f"gpt-image-2 does not support quality={quality!r}"):
             check_quality("gpt-image-2", quality)
-        with pytest.raises(ValueError, match="gpt-image-1.5 does not support"):
-            check_quality("gpt-image-1.5", quality)
 
     @pytest.mark.parametrize("quality", ["auto", "low", "medium", "high", None])
     def test_base_levels_pass_everywhere(self, quality):
-        for model in ("gpt-image-2.5-flare", "gpt-image-2", "gpt-image-1.5", "gpt-image-1-mini"):
+        for model in ("gpt-image-2.6-flare", "gpt-image-2.5-flare", "gpt-image-2"):
             check_quality(model, quality)
 
     def test_the_error_lists_the_accepted_values(self):
@@ -101,12 +113,11 @@ class TestInputFidelityRule:
     def test_gpt_image_2_and_2_5_strip_it(self, model):
         assert honors_input_fidelity(model) is False
 
-    @pytest.mark.parametrize("model", ["gpt-image-1.5", "gpt-image-1"])
-    def test_older_gpt_image_models_forward_it(self, model):
-        assert honors_input_fidelity(model) is True
+    def test_no_known_model_honours_it(self):
+        """The models that honoured input_fidelity (gpt-image-1, 1.5) are shut down."""
+        from sanzaru.image_models import _CAPABILITIES
 
-    def test_mini_never_supported_it(self):
-        assert honors_input_fidelity("gpt-image-1-mini") is False
+        assert not any(caps.input_fidelity for caps in _CAPABILITIES.values())
 
 
 class TestGptImage26:

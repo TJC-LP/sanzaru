@@ -12,6 +12,8 @@
 
 A **stateless**, lightweight **MCP** server **and agent CLI** that wraps **Higgsfield video generation** (Seedance 2.5, Kling 3.0) and **OpenAI's image, transcription, audio and TTS APIs**, plus ElevenLabs for podcasts.
 
+> **0.17.0:** OpenAI shuts down `/v1/audio/speech` on 2027-01-06, so OpenAI speech now runs on `gpt-realtime-2.1-mini` through the Realtime API. It needs the `ffmpeg` binary for every request, accepts `speed` 0.25–1.5 (was 4.0), and keeps 8 requests in flight by default (`SANZARU_OPENAI_MAX_CONCURRENCY=0` for unbounded). Old speech model names and the voices `fable`, `nova` and `onyx` map to working ones with a warning. OpenAI models that have already shut down (`dall-e-*`, `gpt-image-1`, `gpt-image-1.5`, `gpt-image-1-mini`) are no longer offered, and `create_image` and simulated podcasts move to GPT-6.x.
+>
 > **0.16.0:** image tools default to gpt-image-2.6 (Flare for generation, Sunburst for edits); pin a `gpt-image-2.5-*` model to keep 2.5 output. `HIGGSFIELD_ALLOW_HTTP_HOSTS` lets `HIGGSFIELD_BASE_URL` reach a named credential proxy over plain http, and a plain-http base URL never goes through `HTTP_PROXY`/`ALL_PROXY`.
 >
 > **0.14.0:** the base install is the agent CLI only. Anything that launches the MCP server (`.mcp.json`, Claude Desktop, `sanzaru serve`) must install `sanzaru[mcp]` or `sanzaru[all]`. `HIGGSFIELD_BASE_URL` can point video at a credential proxy.
@@ -29,15 +31,15 @@ A **stateless**, lightweight **MCP** server **and agent CLI** that wraps **Higgs
 - One `wait_for(download=true)` call waits server-side and saves the file into your media directory
 
 ### Image Generation
-- Generate images with gpt-image-2.6 (sunburst/flare, recommended), gpt-image-2, gpt-image-1.5, or GPT-5
+- Generate images with gpt-image-2.6 (sunburst/flare, recommended) or gpt-image-2.5
 - Edit and compose images with up to 16 inputs
 - Iterative refinement via Responses API
 - Crop a reference image to a video aspect ratio (image-to-video framing follows the image)
 
 ### Audio Processing
-- **Transcription**: `gpt-transcribe` (default), GPT-4o models, `whisper-1` (deprecated) and ElevenLabs `scribe_v2` with word times
+- **Transcription**: `gpt-transcribe` (default) and ElevenLabs `scribe_v2` with word times. `whisper-1` and the GPT-4o transcription models still work until OpenAI shuts them down on 2027-02-26; `whisper-1` is OpenAI's only source of timestamps and `srt`/`vtt` until then
 - **Word timing**: `audio align`, and `--timestamps` on `audio speak` and `podcast generate`, via ElevenLabs forced alignment
-- **Audio Chat**: Interactive analysis with GPT-4o
+- **Audio Chat**: Interactive analysis with `gpt-audio-1.5`
 - **Text-to-Speech**: Multi-voice TTS generation
 - **Processing**: Format conversion, compression, file management
 
@@ -70,6 +72,8 @@ A **stateless**, lightweight **MCP** server **and agent CLI** that wraps **Higgs
 ## Requirements
 - Python 3.11+ (tested through 3.15 and 3.15t)
 - `OPENAI_API_KEY` for images, audio and podcasts
+- `ffmpeg` on PATH for audio: format conversion, long-text and podcast stitching, and all OpenAI
+  speech (the Realtime API returns raw PCM, which sanzaru encodes to mp3)
 - `HF_KEY` for video — a Higgsfield **API** key (`key_id:key_secret`) from the API console. The API is
   prepaid and billed separately from a Higgsfield app/CLI subscription; the video tools register only when it is set
 
@@ -300,7 +304,7 @@ analysis = chat_with_audio(
 generate_podcast(script={
     "title": "AI Weekly",
     "speakers": [
-        {"id": "host", "name": "Alex", "voice": "nova"},
+        {"id": "host", "name": "Alex", "voice": "marin"},
         {"id": "guest", "name": "Sam", "voice": "echo"}
     ],
     "segments": [

@@ -47,7 +47,7 @@ wait_for([more.id], download=True)
 Build up an image through conversational refinement using `previous_response_id`.
 
 ```python
-# Round 1: Initial concept (mainline model defaults to gpt-6-astra; pass model="gpt-5.6-terra" to save)
+# Round 1: Initial concept (mainline model defaults to gpt-6.2-astra; pass model="gpt-6.1-terra" to save)
 resp1 = create_image(prompt="modern minimalist logo for AI company")
 wait_for([resp1.id])  # each round must finish before the next builds on it
 
@@ -78,7 +78,7 @@ wait_for([resp3.id], download=True)
 # Generate speech
 create_audio(
     text_prompt="Welcome to our product demo. Today we'll explore...",
-    voice="onyx",
+    voice="cedar",
     instructions="Professional, confident tone. Slightly slower pace.",
     output_filename="demo_intro.mp3"
 )
@@ -90,19 +90,24 @@ view_media(media_type="audio", filename="demo_intro.mp3")
 **Available voices:**
 | Voice | Character |
 |-------|-----------|
+| marin, cedar | OpenAI's best-quality voices |
 | alloy | Neutral, balanced (default) |
 | ash | Authoritative, confident |
 | ballad | Warm, expressive |
 | coral | Bright, energetic |
 | echo | Deep, resonant |
-| nova | Youthful, friendly |
-| onyx | Professional, clear |
 | sage | Calm, soothing |
 | shimmer | Smooth, polished |
+| verse | Versatile, expressive |
+
+fable, nova and onyx are retired (OpenAI's Realtime API does not serve them); they still work and map
+to ballad, marin and cedar.
 
 **Tips:**
+- OpenAI speech is read by `gpt-realtime-2.1-mini` on the Realtime API (the default; OpenAI shuts down
+  `gpt-4o-mini-tts` and `tts-1` on 2027-01-06)
 - Use `instructions` for style guidance ("British accent", "whispered", "excited")
-- Use `speed` (0.25-4.0) for pacing control
+- Use `speed` (0.25-1.5) for pacing control
 - Long text is auto-chunked (no length limit)
 
 ## Workflow 4: Image Editing + Composition
@@ -164,8 +169,8 @@ create_video(
 - Use `generate_image` (defaults to `model="gpt-image-2.6-flare"`) + `quality="high"` (or `"max"` on gpt-image-2.6)
 - Use `size="1536x1024"` for landscape detail, or `"3840x2160"` for 4K
 - Add style references: "photorealistic," "cinematic," "studio lighting"
-- Switch to `model="gpt-image-1.5"` only when you need a transparent background
+- For a transparent background, keep the default (gpt-image-2.6 or 2.5) and pass `background="transparent"` with png or webp output
 
 **For speed/cost:**
-- Use `kling-3.0-turbo` or Seedance at 480p, `gpt-image-1-mini`, `generate_image` (synchronous)
+- Use `kling-3.0-turbo` or Seedance at 480p, `generate_image` (synchronous) with `quality="low"`
 - Price first with `dry_run=true`; cap with `max_cost_usd`

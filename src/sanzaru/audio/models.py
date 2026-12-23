@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import Any, Literal
 
 from openai.types import AudioModel, AudioResponseFormat
-from openai.types.audio.speech_model import SpeechModel
 from pydantic import BaseModel, Field
 
 from .constants import (
@@ -20,6 +19,7 @@ from .constants import (
     ENHANCEMENT_PROMPTS,
     AudioChatModel,
     EnhancementType,
+    OpenAITTSModel,
     SortBy,
     SupportedChatWithAudioFormat,
     TTSVoice,
@@ -118,13 +118,17 @@ class TranscribeAudioInputParamsBase(BaseInputPath):
 
     model: AudioModel = Field(
         default="gpt-transcribe",
-        description="The transcription model to use (e.g., 'gpt-transcribe', 'gpt-4o-transcribe', 'whisper-1')",
+        description="The transcription model to use. 'gpt-transcribe' is current; 'whisper-1', "
+        "'gpt-4o-transcribe' and 'gpt-4o-mini-transcribe' shut down on 2027-02-26.",
     )
     response_format: AudioResponseFormat = Field(
         "text",
         description="The response format of the transcription model. "
         'Use `verbose_json` with `model="whisper-1"` for timestamps. '
-        "`gpt-transcribe`, `gpt-4o-transcribe` and `gpt-4o-mini-transcribe` only support `text` and `json`.",
+        "`gpt-transcribe`, `gpt-4o-transcribe` and `gpt-4o-mini-transcribe` only support `text` and `json`. "
+        "whisper-1 shuts down on 2027-02-26, and with it OpenAI's timestamps and `srt`, `vtt` and "
+        "`verbose_json` output; after that, word timings come only from ElevenLabs scribe_v2 "
+        "(`sanzaru audio transcribe --model scribe_v2 --timestamps word`).",
     )
     timestamp_granularities: list[Literal["word", "segment"]] | None = Field(
         None,
@@ -201,8 +205,9 @@ class CreateClaudecastInputParams(BaseModel):
     output_file_path: Path | None = Field(
         default=None, description="Output file path (defaults to speech.mp3 in current directory)"
     )
-    model: SpeechModel = Field(
-        default="gpt-4o-mini-tts", description="TTS model to use. gpt-4o-mini-tts is always preferred."
+    model: OpenAITTSModel = Field(
+        default="gpt-realtime-2.1-mini",
+        description="TTS model, read through the Realtime API. gpt-realtime-2.1-mini is the default.",
     )
     voice: TTSVoice = Field(
         default="alloy",
@@ -214,8 +219,8 @@ class CreateClaudecastInputParams(BaseModel):
     )
     speed: float = Field(
         default=1.0,
-        gt=0.25,
-        lt=4.0,
+        ge=0.25,
+        le=1.5,
         description="Speed of the speech conversion. Use if the user prompts slow or fast speech.",
     )
 

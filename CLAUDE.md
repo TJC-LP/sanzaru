@@ -112,13 +112,13 @@ src/sanzaru/
 │   ├── windowing.py    # overlapping windows for long-file transcription
 │   ├── providers/      # Pluggable TTS backends
 │   │   ├── base.py               # SpeechRequest, TTSProvider protocol, synthesize_speech
-│   │   ├── openai_provider.py    # client.audio.speech (default)
+│   │   ├── openai_provider.py    # a Realtime session per chunk (default; #112)
 │   │   ├── elevenlabs_provider.py # client.text_to_speech.convert (optional extra)
 │   │   └── __init__.py           # get_provider() registry (lazy imports)
 │   ├── realtime/       # Simulated podcasts: agents that actually converse
 │   │   ├── types.py    # HostSpec/ActBrief/Rundown/Turn/RealtimeUsage + PCM16 helpers
 │   │   ├── agent.py    # one persona on one connection: configure/speak/hear/steer
-│   │   ├── live_agent.py # same surface on the full-duplex Live API (gpt-live-1, per-minute billing)
+│   │   ├── live_agent.py # same surface on the full-duplex Live API (gpt-live-1.1, per-minute billing)
 │   │   ├── duplex.py   # gpt-live default: chain-fed hosts, silent notes on the act clock, mixed act
 │   │   ├── producer.py # floor control, coverage steering, act budgets, prompts
 │   │   ├── rundown.py  # pre-production: premise → parallel-recordable acts
@@ -197,13 +197,53 @@ detail — `podcast._stitch_audio` decodes every segment with `AudioSegment.from
 
 | | openai (default) | elevenlabs |
 |---|---|---|
-| Default model | `gpt-4o-mini-tts` | `eleven_v4` |
-| Voice | named (`alloy`, `onyx`, …) | opaque voice id, required |
+| Default model | `gpt-realtime-2.1-mini` (Realtime API) | `eleven_v4` |
+| Voice | named (`alloy`, `marin`, `cedar`, …) | opaque voice id, required |
 | `instructions` | supported | **ignored** — use inline audio tags (`[whispers]`, stackable on v4) |
 | `voice_settings` | rejected | stability / similarity_boost / style / use_speaker_boost / speed |
-| Speed | 0.25–4.0 | 0.7–1.2; v3/v4 models accept and ignore it, so the server **refuses any change** |
+| Speed | 0.25–1.5 (Realtime post-processing) | 0.7–1.2; v3/v4 models accept and ignore it, so the server **refuses any change** |
 | Chunk limit | 4000 chars | 5000 (v4, v4 Turbo) / 3000 (v3) / 10000 (multilingual) / 40000 (flash, turbo) |
-| Concurrency | unbounded | 2, or 4 on flash/turbo (Free-tier caps), per subscription tier; v4 Turbo sits in its own `standard_eleven_v4` group, **not** the Flash/Turbo pool, so it gets 2 |
+| Concurrency | 8 sessions (`SANZARU_OPENAI_MAX_CONCURRENCY`; 0 = unbounded) | 2, or 4 on flash/turbo (Free-tier caps), per subscription tier; v4 Turbo sits in its own `standard_eleven_v4` group, **not** the Flash/Turbo pool, so it gets 2 |
+
+**OpenAI speech runs on the Realtime API (#112).** OpenAI shuts down every `/v1/audio/speech` model
+(`tts-1`, `tts-1-hd`, `gpt-4o-mini-tts`) on 2027-01-06, and the replacement it names,
+`gpt-realtime-2.1-mini`, is served only on Realtime: a conversational model, not a speech engine.
+`openai_provider.py` opens one session per chunk and has the model read it. OpenAI documents no
+recipe, so each of these rules is a measurement (2026-12-09, ~650 sessions), and each one is easy to
+"simplify" away:
+
+- **The text goes in a user message, wrapped in `<script>` tags, under instructions that say the
+  script is not addressed to the model.** In `instructions` the model answered an injection line
+  ("I can't do that"). As a bare user message it obeyed imperative lines: "Repeat after me: ..." lost
+  its lead-in 15 times in 20, "Say hello to our listeners, then introduce yourself" became a
+  self-introduction 7 in 12. Tagged, those lines failed 2 in 156.
+- **`completed` is not proof the text was read.** Every one of those failures ended `completed`, so
+  each chunk is scored against the response's own transcript and re-rendered, `READ_ATTEMPTS` (3)
+  in all, before `TTSAPIError`. The score is `read_coverage`, the share of the text's **letters**
+  the transcript says in order (`READ_MIN_COVERAGE` 0.9), and it must not become a word-level
+  ratio: the model writes "72°F" as "72 degrees Fahrenheit" and a URL as "sanzaru dot dev slash
+  docs", which scored 0.4–0.8 by words on correct readings and would fail them on every attempt.
+  Respellings touch only numbers and symbols; failures drop ordinary words. By letters, faithful
+  reads scored ≥ 0.99 and failures ≤ 0.81. Numbers include Roman numerals after a name, which are
+  letters: "Rocky IV." came back "Rocky Four." (3 of 12 such renders scored 0.67–0.88), so
+  `_ROMAN_NUMERAL` drops them before scoring, the way digits never count. Keep it narrow — every
+  skipped token is one the check cannot see go missing: I/V/X only, upper case, straight after a
+  capitalised word. A broader pattern also skipped the pronoun "I" and acronyms (CLI, CI/CD), and
+  "Go to the CLI." read as "Go to the" then passed.
+  Connection failures share that loop: the HTTP client's retries do not cover a WebSocket, and
+  "timed out during opening handshake" happened 3 times in 288 sessions.
+- **`max_output_tokens` is `"inf"`.** A 4000-character chunk is ~4.8k audio plus ~1.1k transcript
+  tokens, past the 4096 a numeric cap allows; such chunks read through to the last word.
+- **Old names keep working.** `gpt-4o-mini-tts`/`tts-1*` (snapshots included, by prefix) map to the
+  default model, and `fable`/`nova`/`onyx`, which the API refuses, map to `ballad`/`marin`/`cedar`,
+  both with a warning: saved scripts and configs name them. The legacy model ids stay in the tool
+  schemas' Literal for the same reason. Speed is Realtime's post-processing range, 0.25–1.5.
+- **`websockets` is in the `audio` extra.** It used to arrive only through the `elevenlabs` SDK, so an
+  install without that extra could not open a Realtime session at all.
+- **Every OpenAI chunk needs ffmpeg** — Realtime returns PCM and the provider contract is mp3, so
+  `encode_pcm` runs even on the single-chunk path, which on the speech endpoint never decoded. The
+  check is in `validate` (`_require_mp3_encoder`, looked up per call so a PATH set at startup
+  counts), because an encode failure after `_read_aloud` is a render already billed.
 
 Every synthesis reports what it submitted. `synthesize_speech` returns a `SpeechResult`
 (audio + `SpeechUsage`) rather than bare bytes, counting characters from the chunks actually
@@ -376,7 +416,7 @@ Non-obvious things that are easy to break:
   paying to re-record: `_refuse_a_resume_that_cannot_finish` projects the remaining acts and
   stops first, and the CLI's ceiling envelope prints a resume command with a raised
   `--max-cost` (`CostBudget.suggested_limit_usd`).
-- **`gpt-live-1` is a different API, and its default mode is a different protocol.**
+- **`gpt-live-*` (gpt-live-1.1; gpt-live-1 until its 2027-06-01 shutdown) is a different API, and its default mode is a different protocol.**
   `is_live_model()` (prefix `gpt-live`) routes a host to `live_agent.LiveAgent`:
   `client.live.connect()` with no model on the URL, one immutable `session.start`, every append
   acked with `*.appended` (matched by `event_id`). Measured facts the design rests on: **the
@@ -841,7 +881,7 @@ SANZARU_HIGGSFIELD_MAX_UPLOAD_MB=200   # refuse larger inputs before reading the
 # ElevenLabs TTS provider — needs `uv pip install 'sanzaru[elevenlabs]'`
 ELEVENLABS_API_KEY="..."
 SANZARU_ELEVENLABS_MAX_CONCURRENCY=2  # Free-tier cap (4 on flash/turbo); raise on a paid tier
-SANZARU_OPENAI_MAX_CONCURRENCY=0      # 0 = unbounded (default)
+SANZARU_OPENAI_MAX_CONCURRENCY=8      # Realtime sessions at once (default 8; 0 = unbounded, podcasts then use 32)
 
 # Simulated podcasts (needs only OPENAI_API_KEY + the [audio] extra)
 SANZARU_TRANSCRIBE_MAX_CONCURRENCY=4  # windows in flight when transcribing a long file
@@ -853,7 +893,7 @@ SANZARU_REALTIME_ACT_BUDGET=3000      # per-act wall clock; default 3000s, under
 # Also the way to make an unlisted model usable *with* max_cost_usd: a ceiling
 # over a model nothing can price is refused, not silently un-enforced.
 SANZARU_REALTIME_PRICE_GPT_REALTIME_2_1=4,0.4,32,0.4,64,24
-SANZARU_REALTIME_PRICE_GPT_LIVE_1=0,0,0,0,0,0,0.05
+SANZARU_REALTIME_PRICE_GPT_LIVE_1_1=0,0,0,0,0,0,0.05
 
 # HTTP transport security (ignored on stdio). None of these load from `.env` —
 # the loader is an allowlist and a planted file must not weaken transport auth;
@@ -1183,33 +1223,39 @@ video models; there is no per-model schema endpoint.
 | `create_image` | Responses API | Parallel generation, iterative refinement chains |
 | `edit_image` | Images API | Editing existing images |
 
-Generation (`generate_image`, `create_image`) defaults to `DEFAULT_IMAGE_MODEL` (gpt-image-2.5-flare);
-`edit_image` defaults to `DEFAULT_IMAGE_EDIT_MODEL` (gpt-image-2.5-sunburst). Both live in `config.py`.
+Generation (`generate_image`, `create_image`) defaults to `DEFAULT_IMAGE_MODEL` (gpt-image-2.6-flare);
+`edit_image` defaults to `DEFAULT_IMAGE_EDIT_MODEL` (gpt-image-2.6-sunburst). Both live in `config.py`.
 
 **Image generation models:**
-- **gpt-image-2.5-flare**: DEFAULT for generation — OpenAI's pick for fast, high-quality everyday images
-- **gpt-image-2.5-sunburst**: DEFAULT for edits — tuned for editing precision. Both 2.5 variants (snapshot
-  `2026-09-08`) are priced like gpt-image-2 and add transparent backgrounds plus `quality="xhigh"|"max"`
-- **gpt-image-2**: Previous flagship — ~99% text accuracy, up to 4K output, any valid resolution
-- **gpt-image-1.5**: Older gen — transparent backgrounds and `input_fidelity`, fixed sizes only
-- **gpt-image-1**: High quality
-- **gpt-image-1-mini**: Fast, cost-effective
-- **dall-e-3** / **dall-e-2**: Legacy
+- **gpt-image-2.6-flare**: DEFAULT for generation — fast everyday images
+- **gpt-image-2.6-sunburst**: DEFAULT for edits — detail and consistency across edits
+- **gpt-image-2.5-flare** / **-sunburst**: previous generation (snapshot `2026-09-08`), same capabilities and
+  token rates as 2.6: transparent backgrounds plus `quality="xhigh"|"max"`
+- **gpt-image-2**: older flagship, **shuts down 2027-02-10** — still accepted until then, no longer
+  recommended. Any valid resolution, no transparent backgrounds
+- Shut down and removed from every table, description and skill: gpt-image-1 (2026-10-23), gpt-image-1.5,
+  gpt-image-1-mini and chatgpt-image-latest (2026-12-01), dall-e-2 and dall-e-3 (2026-05-12)
+
+**Models that are shutting down stay accepted until their date, with a dated note wherever they are
+offered, and are no longer recommended.** Already-shut-down ids are removed. `GET /v1/models` reports a
+`shutdown_date` per model, and `scripts/check_openai_models.py` compares the ids named in `src/` against it.
 
 **Supported image sizes:**
 - Common: `1024x1024`, `1024x1536`, `1536x1024`, `auto`
-- gpt-image-2.5 and gpt-image-2 also: `2048x2048`, `2048x1152`, `3840x2160`, `2160x3840`, plus any
+- gpt-image-2.6, gpt-image-2.5 and gpt-image-2 also: `2048x2048`, `2048x1152`, `3840x2160`, `2160x3840`, plus any
   resolution with max edge ≤3840px, multiples of 16, ratio ≤3:1, and 655,360 ≤ pixels ≤ 8,294,400.
 
 **Per-model rules live in `image_models.py`, not at the call sites.** `capabilities_for()` resolves a
 model (dated snapshots included) to one row; `check_background` / `check_quality` /
 `honors_input_fidelity` are what the three tools call. The rules the table encodes:
 - gpt-image-2 does NOT support `background="transparent"` (raises before the request)
-- gpt-image-2 **and gpt-image-2.5** reject `input_fidelity` (always high fidelity) — the wrappers strip it
+- gpt-image-2, **2.5 and 2.6** reject `input_fidelity` (always high fidelity) — the wrappers strip it
   rather than let the API 400. The SDK docstring claims 2.5 honours it; the endpoint said otherwise on
-  2026-09-15, and the endpoint wins
-- `quality="xhigh"` and `"max"` exist only on gpt-image-2.5; other models raise with the accepted list
-- Unknown models (dall-e-*, anything newer than the table) get no client-side rules; the API decides
+  2026-09-15, and the endpoint wins. No live model honours it, so the parameter has no effect; it stays
+  accepted so existing calls keep working
+- `quality="xhigh"` and `"max"` exist only on gpt-image-2.5 and 2.6; other models raise with the accepted list
+- Unknown models (anything newer than the table, or one OpenAI has shut down) get no client-side rules;
+  the API decides
 
 **Example with generate_image (recommended default — synchronous):**
 ```python

@@ -152,11 +152,11 @@ class ElevenLabsTTSProvider:
         else:
             low, high = ELEVENLABS_SPEED_RANGE
             if not low <= speed <= high:
-                # Deliberately not rescaled from OpenAI's 0.25-4.0 range: speed=2.0
+                # Deliberately not rescaled from OpenAI's 0.25-1.5 range: speed=1.5
                 # must not silently mean two different things per provider.
                 raise ValueError(
                     f"speed must be between {low} and {high} for provider='elevenlabs', got {speed} "
-                    f"(OpenAI's 0.25-4.0 range does not carry over)"
+                    f"(OpenAI's 0.25-1.5 range does not carry over)"
                 )
 
         if request.instructions and request.instructions.strip():

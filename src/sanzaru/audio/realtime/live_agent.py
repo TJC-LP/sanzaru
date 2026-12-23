@@ -4,7 +4,8 @@
 Same public surface as `RealtimeAgent` — `configure`, `steer`, `hear`, `speak` —
 so `producer.run_act` can seat either at the table, but the model underneath is
 a different animal. Four facts about it, all measured against the real API on
-2026-09-15 (see the docs' "gpt-live-1" section), shape everything here:
+2026-09-15 on gpt-live-1 and re-measured unchanged on gpt-live-1.1 on 2026-12-09
+(see the docs' "gpt-live" section), shape everything here:
 
 - **The session timeline only advances while input audio is streaming.** With
   nothing on `session.input_audio.append`, the model never speaks, appended
@@ -71,8 +72,9 @@ about this cadence, so listeners' inboxes neither starve nor pile up."""
 
 SPEECH_RMS_THRESHOLD = 300
 """PCM16 RMS above which an output frame counts as speech. Measured on
-gpt-live-1: speech frames land at 500-3500, silence frames are exact zeros with
-a handful of 1-200 frames on the edges of words. 300 sits in the gap."""
+gpt-live-1, and the same on gpt-live-1.1: speech frames land at 500-3500, silence
+frames are exact zeros with a handful of 1-200 frames on the edges of words. 300
+sits in the gap."""
 
 DEFAULT_END_OF_TURN_SILENCE_S = 1.2
 """How much sub-threshold audio, after speech, ends the turn. Below ~1s a

@@ -164,7 +164,11 @@ class TTSProvider(Protocol):
         ...
 
     def validate(self, request: SpeechRequest) -> None:
-        """Raise ValueError if the request is not satisfiable by this provider."""
+        """Raise ValueError if the request is not satisfiable by this provider.
+
+        May also raise RuntimeError/ImportError when a local dependency the
+        provider needs is missing (OpenAI: ffmpeg, to encode Realtime PCM), so
+        that surfaces before anything is billed."""
         ...
 
     async def synthesize_chunk(self, request: SpeechRequest) -> bytes:
@@ -252,7 +256,8 @@ async def synthesize_speech(
     provider.validate(request)
 
     # Local import: pydub is an optional extra, and the single-chunk path (the
-    # common case) must not require it.
+    # common case) must not require it here. A provider that does its own
+    # encoding (OpenAI's Realtime PCM -> mp3) checks for it in `validate`.
     from ...infrastructure import split_text_for_tts
 
     chunks = split_text_for_tts(request.text, provider.max_chunk_chars(request.model))

@@ -1,6 +1,7 @@
 """Tests for dialogue render mode: run grouping, batching, and rendering."""
 
 import pytest
+from conftest import patch_openai_chunks
 
 from sanzaru.audio.providers import get_provider
 from sanzaru.tools.podcast import _plan_render_units, _validate_script
@@ -418,7 +419,7 @@ class TestDialogueRendering:
         response.content = b"OPENAI"
         openai_client = mocker.MagicMock()
         openai_client.audio.speech.create = mocker.AsyncMock(return_value=response)
-        mocker.patch("sanzaru.audio.providers.openai_provider.get_client", return_value=openai_client)
+        patch_openai_chunks(mocker, openai_client.audio.speech.create)
 
         script = dialogue_script()
         script["speakers"].append({"id": "host", "name": "Host", "voice": "ash", "speed": 1.0, "instructions": "Warm"})
@@ -448,7 +449,7 @@ class TestDialogueRendering:
         response.content = b"OPENAI"
         openai_client = mocker.MagicMock()
         openai_client.audio.speech.create = mocker.AsyncMock(return_value=response)
-        mocker.patch("sanzaru.audio.providers.openai_provider.get_client", return_value=openai_client)
+        patch_openai_chunks(mocker, openai_client.audio.speech.create)
 
         script = dialogue_script()
         script["speakers"] = [{"id": "a", "name": "Ann", "voice": "ash", "speed": 1.0, "instructions": ""}]

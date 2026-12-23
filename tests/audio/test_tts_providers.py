@@ -49,8 +49,35 @@ class TestRegistry:
 class TestResolution:
     def test_openai_defaults(self):
         provider = get_provider("openai")
-        assert provider.resolve_model(None) == "gpt-4o-mini-tts"
+        assert provider.resolve_model(None) == "gpt-realtime-2.1-mini"
         assert provider.resolve_voice(None) == "alloy"
+
+    @pytest.mark.parametrize(
+        "model", ["gpt-4o-mini-tts", "gpt-4o-mini-tts-2025-12-15", "tts-1", "tts-1-hd", "tts-1-hd-1106"]
+    )
+    def test_retired_speech_models_map_to_the_realtime_default(self, model, caplog):
+        # Shut down on 2027-01-06 (#112). Saved configs name them, so they map
+        # with a warning instead of failing.
+        assert get_provider("openai").resolve_model(model) == "gpt-realtime-2.1-mini"
+        assert "shuts down on 2027-01-06" in caplog.text
+
+    def test_realtime_models_pass_through(self):
+        provider = get_provider("openai")
+        assert provider.resolve_model("gpt-realtime-2.1") == "gpt-realtime-2.1"
+        # Not an allowlist: a newer Realtime model must not need a release.
+        assert provider.resolve_model("gpt-realtime-3") == "gpt-realtime-3"
+
+    @pytest.mark.parametrize(("retired", "nearest"), [("onyx", "cedar"), ("nova", "marin"), ("fable", "ballad")])
+    def test_voices_realtime_refuses_map_to_the_nearest_one(self, retired, nearest, caplog):
+        # The API answers "Invalid value: 'onyx'" for these, so passing them
+        # through would fail every saved script that names one.
+        assert get_provider("openai").resolve_voice(retired) == nearest
+        assert "not served by the OpenAI Realtime API" in caplog.text
+
+    def test_realtime_voices_pass_through_unchanged(self, caplog):
+        for voice in ("alloy", "marin", "cedar", "verse"):
+            assert get_provider("openai").resolve_voice(voice) == voice
+        assert caplog.text == ""
 
     def test_elevenlabs_defaults_to_v4(self):
         assert get_provider("elevenlabs").resolve_model(None) == "eleven_v4"
@@ -79,11 +106,15 @@ class TestResolution:
         assert get_provider("elevenlabs").max_chunk_chars(model) == expected
 
     def test_openai_chunk_limit(self):
-        assert get_provider("openai").max_chunk_chars("gpt-4o-mini-tts") == 4000
+        assert get_provider("openai").max_chunk_chars("gpt-realtime-2.1-mini") == 4000
 
-    def test_openai_is_unbounded_by_default(self):
-        # 0 == unbounded, which is the pre-provider-layer behavior.
-        assert get_provider("openai").max_concurrency("gpt-4o-mini-tts") == 0
+    def test_openai_caps_realtime_sessions_by_default(self, monkeypatch):
+        # One Realtime session per chunk: heavier than an HTTP request, so the
+        # provider bounds itself; 8 in flight ran 288 sessions without a refusal.
+        monkeypatch.delenv("SANZARU_OPENAI_MAX_CONCURRENCY", raising=False)
+        assert get_provider("openai").max_concurrency("gpt-realtime-2.1-mini") == 8
+        monkeypatch.setenv("SANZARU_OPENAI_MAX_CONCURRENCY", "0")
+        assert get_provider("openai").max_concurrency("gpt-realtime-2.1-mini") == 0
 
     def test_elevenlabs_concurrency_default_and_env_override(self, monkeypatch):
         provider = get_provider("elevenlabs")
@@ -115,14 +146,20 @@ class TestResolution:
 
 @pytest.mark.unit
 class TestOpenAIValidation:
-    @pytest.mark.parametrize("speed", [0.25, 1.0, 4.0])
+    @pytest.mark.parametrize("speed", [0.25, 1.0, 1.5])
     def test_speed_in_range(self, speed):
-        get_provider("openai").validate(SpeechRequest(text="t", voice="alloy", model="tts-1", speed=speed))
+        get_provider("openai").validate(
+            SpeechRequest(text="t", voice="alloy", model="gpt-realtime-2.1-mini", speed=speed)
+        )
 
-    @pytest.mark.parametrize("speed", [0.1, 5.0])
+    @pytest.mark.parametrize("speed", [0.1, 2.0, 5.0])
     def test_speed_out_of_range(self, speed):
-        with pytest.raises(ValueError, match="between 0.25 and 4.0"):
-            get_provider("openai").validate(SpeechRequest(text="t", voice="alloy", model="tts-1", speed=speed))
+        # 2.0 was legal on the speech endpoint; Realtime post-processing stops
+        # at 1.5, and a refusal beats a silently slower render.
+        with pytest.raises(ValueError, match="between 0.25 and 1.5"):
+            get_provider("openai").validate(
+                SpeechRequest(text="t", voice="alloy", model="gpt-realtime-2.1-mini", speed=speed)
+            )
 
     def test_voice_settings_rejected(self):
         with pytest.raises(ValueError, match="ElevenLabs-only"):
@@ -148,8 +185,8 @@ class TestElevenLabsValidation:
             get_provider("elevenlabs").validate(elevenlabs_request(speed=speed))
 
     def test_openai_speed_range_does_not_carry_over(self):
-        # 2.0 is legal on OpenAI; silently rescaling it here would make the same
-        # number mean two different things.
+        # Out of range here (OpenAI takes up to 1.5); silently rescaling it
+        # would make the same number mean two different things.
         with pytest.raises(ValueError, match="does not carry over"):
             get_provider("elevenlabs").validate(elevenlabs_request(speed=2.0))
 

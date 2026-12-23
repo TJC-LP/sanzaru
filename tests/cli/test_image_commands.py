@@ -39,7 +39,7 @@ def test_image_create_no_wait_builds_sparse_tool_config(mocker):
     parsed = json.loads(result.stdout)
     assert parsed["result"]["id"] == "resp_test1"
     assert create.call_args.kwargs["tool_config"] == {"type": "image_generation"}
-    assert create.call_args.kwargs["model"] == "gpt-6-astra"  # DEFAULT_MAINLINE_MODEL
+    assert create.call_args.kwargs["model"] == "gpt-6.2-astra"  # DEFAULT_MAINLINE_MODEL
     assert create.call_args.kwargs["previous_response_id"] is None
 
 
@@ -54,7 +54,7 @@ def test_image_create_forwards_flags_and_previous_id(mocker):
             "create",
             "add neon rain",
             "--image-model",
-            "gpt-image-1.5",
+            "gpt-image-2.5-flare",
             "--size",
             "1536x1024",
             "--quality",
@@ -68,7 +68,7 @@ def test_image_create_forwards_flags_and_previous_id(mocker):
     config = create.call_args.kwargs["tool_config"]
     assert config == {
         "type": "image_generation",
-        "model": "gpt-image-1.5",
+        "model": "gpt-image-2.5-flare",
         "size": "1536x1024",
         "quality": "high",
     }

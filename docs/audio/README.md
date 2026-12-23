@@ -45,7 +45,7 @@ Differences that matter when switching:
   API accepts a speed on those and ignores it (measured — the same line rendered within 2% of one
   length at 0.7 and 1.2), so the server refuses rather than let it silently do nothing. Use
   `eleven_multilingual_v2` when you need speed control. Out-of-range values raise rather than being rescaled from OpenAI's
-  0.25–4.0 range.
+  0.25–1.5 range.
 - **`voice_settings`** (`stability`, `similarity_boost`, `style`, `use_speaker_boost`, `speed`) is
   accepted here and rejected by the OpenAI provider.
 

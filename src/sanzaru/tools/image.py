@@ -101,8 +101,8 @@ async def create_image(
 
     Args:
         prompt: Text description of image to generate (or edits to make if input_images provided)
-        model: Mainline model that invokes the image tool (gpt-6-astra default; gpt-5.6-sol,
-            gpt-5.6-terra, gpt-5.6-luna). This is NOT the image model — set that via tool_config["model"].
+        model: Mainline model that invokes the image tool (gpt-6.2-astra default; gpt-6.2-sol,
+            gpt-6.1-terra, gpt-6-luna). This is NOT the image model — set that via tool_config["model"].
         tool_config: Optional ImageGeneration tool configuration (size, quality, model, moderation, etc.).
             The image model defaults to DEFAULT_IMAGE_MODEL (gpt-image-2.6-flare) when "model" is not set here.
         previous_response_id: Optional ID to refine previous generation
@@ -121,13 +121,13 @@ async def create_image(
     Example tool_config:
         {
             "type": "image_generation",
-            "model": "gpt-image-2.6-flare",  # default when omitted (also: gpt-image-2.6-sunburst, gpt-image-2.5-*, gpt-image-2, ...)
+            "model": "gpt-image-2.6-flare",  # default when omitted (also: gpt-image-2.6-sunburst, gpt-image-2.5-*; gpt-image-2 until 2027-02-10)
             "size": "1024x1024",
             "quality": "high",
             "moderation": "low",  # or "auto"
             "output_format": "png",
         }
-        # gpt-image-2.6 / 2.5 / 1.5: "background": "transparent"; gpt-image-1.5 / 1 only: "input_fidelity": "high"/"low"
+        # gpt-image-2.6 / 2.5: "background": "transparent". "input_fidelity" has no effect on any current model.
     """
     # A body field here, not a path segment, so nothing about the request shape
     # is at stake — but a caller-minted resource id fails the same way at every

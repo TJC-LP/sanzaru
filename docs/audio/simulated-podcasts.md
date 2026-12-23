@@ -295,7 +295,7 @@ override without waiting for a release:
 # text_in,cached_text_in,audio_in,cached_audio_in,audio_out,text_out — USD per 1M tokens
 export SANZARU_REALTIME_PRICE_GPT_REALTIME_2_1=4,0.4,32,0.4,64,24
 # an optional seventh value is USD per session-minute, for duration-billed models
-export SANZARU_REALTIME_PRICE_GPT_LIVE_1=0,0,0,0,0,0,0.05
+export SANZARU_REALTIME_PRICE_GPT_LIVE_1_1=0,0,0,0,0,0,0.05
 ```
 
 A model with no known price is reported in `cost.unpriced_models` rather than silently
@@ -303,9 +303,9 @@ charged at zero.
 
 ---
 
-## gpt-live-1 (experimental)
+## gpt-live (experimental)
 
-`--model gpt-live-1` records the hosts on OpenAI's **Live API** instead of the Realtime API,
+`--model gpt-live-1.1` records the hosts on OpenAI's **Live API** instead of the Realtime API,
 behind the same rundown, checkpoints and resume. The model is full duplex — it hears and
 speaks at once and decides for itself when to talk — so the producer's half-duplex floor
 control is the wrong shape for it, and there are two ways to record a Live table:
@@ -322,6 +322,19 @@ design, built from the SDK types alone, recorded 11 empty turns; the cued loop t
 then exposed three seams in a real two-act episode — a steering note read aloud, a host
 repeating its previous line verbatim, and a false start on most turns — and duplex mode is
 the answer to those.
+
+**Re-measured on gpt-live-1.1 (openai 3.60.0, 2026-12-09).** The facts the agent rests on hold
+unchanged, side by side with gpt-live-1 on the same probe: with no input streamed for 6 s the
+session produced no speech and no transcript (silence frames still arrive, ~10 a second); with the
+100 ms silence clock running, the greeting came within the first second; between and after words
+the output is exact-zero frames (79 of 100 in the greeting phase, plus 5 low-RMS edge frames, the
+same counts as gpt-live-1); a line-shaped `PRODUCER NOTE` on `session.thinking.append` was acked,
+followed ("Orange always adds a spark of energy") and never voiced; and `usage.seconds` settled
+at 21 s for 22 s of streamed input, the unstreamed 6 s not metered. A real one-act, two-host duplex
+recording then ran end to end: 56 s of audio, 13 turns, 2.7 s of collision, QC pass (similarity
+0.974), $0.09. gpt-live-1.1 bills the same $0.05 per active session-minute; its new $0.02/min
+standby rate applies to paused WebRTC sessions, which a WebSocket that streams for the whole act
+never is. `gpt-live-1` shuts down on 2027-06-01.
 
 ### The API, as measured
 

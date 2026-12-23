@@ -45,8 +45,9 @@ Both accept `background="transparent"` (with `png` or `webp` output) and two qua
 
 ### When to pick another model
 - **gpt-image-2.5-flare / gpt-image-2.5-sunburst**: the previous generation, with the same parameters and token rates as 2.6. Pin one to keep output stable across the upgrade.
-- **gpt-image-2**: the previous flagship (~99% text accuracy). It does not support `background="transparent"` or `quality="xhigh"|"max"`, and it ignores `input_fidelity` (always high) — the wrappers raise or strip accordingly.
-- **gpt-image-1.5**: older, fixed sizes; still supports transparent output and is the only current model that honours `input_fidelity` (gpt-image-2.6 rejects the flag like gpt-image-2).
+- **gpt-image-2**: older flagship, **shuts down 2027-02-10** — still accepted until then, but don't pick it for new work. It does not support `background="transparent"` or `quality="xhigh"|"max"` — the wrappers raise before the request.
+
+gpt-image-1, gpt-image-1.5, gpt-image-1-mini, chatgpt-image-latest and dall-e-2/3 are shut down; the API rejects them. `input_fidelity` has no effect on any current model: gpt-image-2, 2.5 and 2.6 always process inputs at high fidelity and reject the flag, so sanzaru strips it.
 
 ### Basic Generation
 
@@ -126,7 +127,7 @@ wait_for([video.id], download=True)
 
 Use the Responses API when you need iterative refinement with `previous_response_id`. This creates a conversational workflow where each image builds on the previous.
 
-**Tip:** the image model defaults to gpt-image-2.6-flare; pin another with `tool_config={"type": "image_generation", "model": "gpt-image-2.6-sunburst"}` (or `"gpt-image-2"`). Transparent backgrounds work on the default.
+**Tip:** the image model defaults to gpt-image-2.6-flare; pin another with `tool_config={"type": "image_generation", "model": "gpt-image-2.6-sunburst"}` (or a gpt-image-2.5 variant). Transparent backgrounds work on the default.
 
 ## Basic Workflow
 
@@ -148,9 +149,9 @@ video = create_video(
 
 ## Models
 
-### gpt-6-astra (Default)
+### gpt-6.2-astra (Default)
 ```python
-create_image(prompt="...", model="gpt-6-astra")  # Default
+create_image(prompt="...", model="gpt-6.2-astra")  # Default
 ```
 **Best for:**
 - Iterative refinement workflows
@@ -158,19 +159,24 @@ create_image(prompt="...", model="gpt-6-astra")  # Default
 - Complex multi-step prompts
 
 **Characteristics:**
-- OpenAI's latest model
+- OpenAI's current flagship and its recommended starting point ($8/$40 per 1M tokens in/out)
 - Excellent prompt following
 - Supports `previous_response_id` chains
 
-### gpt-5.6-sol / gpt-5.6-terra / gpt-5.6-luna
+### gpt-6.2-sol / gpt-6.1-terra / gpt-6-luna
 ```python
-create_image(prompt="...", model="gpt-5.6-terra")  # balanced cost
-create_image(prompt="...", model="gpt-5.6-luna")   # cheapest
-create_image(prompt="...", model="gpt-4.1")
+create_image(prompt="...", model="gpt-6.2-sol")    # professional ($2/$10)
+create_image(prompt="...", model="gpt-6.1-terra")  # balanced cost ($1/$5)
+create_image(prompt="...", model="gpt-6-luna")     # cheapest ($0.10/$0.50)
 ```
 **Best for:**
 - Alternative interpretations
 - Experimentation with different styles
+
+The mainline model's tokens bill on top of the image, but an image turn is a few hundred
+tokens, so even the flagship adds cents. The previous generation (`gpt-6-astra`,
+`gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`) is still accepted so existing calls keep
+working, but each costs more than its replacement.
 
 ## Iterative Refinement
 
@@ -212,7 +218,7 @@ download_image(resp3.id, filename="cityscape_final.png")
 ```python
 create_image(
     prompt="your description here",  # Required
-    model="gpt-6-astra",              # Optional: gpt-6-astra (default), gpt-5.6-sol, gpt-5.6-terra, gpt-5.6-luna
+    model="gpt-6.2-astra",            # Optional: gpt-6.2-astra (default), gpt-6.2-sol, gpt-6.1-terra, gpt-6-luna
     previous_response_id="resp_123"  # Optional: for refinement
 )
 ```
@@ -236,18 +242,18 @@ config = ImageGeneration(
 
 resp = create_image(
     prompt="logo for tech startup",
-    model="gpt-5.6-terra",            # mainline model driving the tool
+    model="gpt-6.1-terra",            # mainline model driving the tool
     tool_config=config
 )
 ```
 
 **tool_config fields:**
-- **model**: `"gpt-image-2.6-flare"` / `"gpt-image-2.6-sunburst"` (defaults; transparent + xhigh/max), `"gpt-image-2"` (previous flagship), `"gpt-image-1.5"` (supports transparent), `"gpt-image-1"`, `"gpt-image-1-mini"`
-- **size**: `"auto"`, `"1024x1024"`, `"1024x1536"`, `"1536x1024"`, plus `"2048x2048"`/`"3840x2160"` and any valid resolution on gpt-image-2
-- **quality**: `"auto"`, `"low"`, `"medium"`, `"high"`
+- **model**: `"gpt-image-2.6-flare"` / `"gpt-image-2.6-sunburst"` (defaults; transparent + xhigh/max), `"gpt-image-2.5-flare"` / `"gpt-image-2.5-sunburst"` (previous generation, same capabilities), `"gpt-image-2"` (shuts down 2027-02-10; no transparent output)
+- **size**: `"auto"`, `"1024x1024"`, `"1024x1536"`, `"1536x1024"`, plus `"2048x2048"`/`"3840x2160"` and any valid resolution on gpt-image-2.6, 2.5 and 2
+- **quality**: `"auto"`, `"low"`, `"medium"`, `"high"`; `"xhigh"` and `"max"` on gpt-image-2.6 and 2.5
 - **output_format**: `"png"`, `"jpeg"`, `"webp"`
-- **background**: `"auto"`, `"transparent"` (gpt-image-1/1.5 only), `"opaque"`
-- **input_fidelity**: `"high"`, `"low"` (gpt-image-1/1.5 only — gpt-image-2, 2.5 and 2.6 are always high)
+- **background**: `"auto"`, `"transparent"` (gpt-image-2.6 and 2.5, png or webp), `"opaque"`
+- **input_fidelity**: no effect on any current model (gpt-image-2, 2.5 and 2.6 are always high fidelity, so it is stripped)
 - **moderation**: `"auto"` (default), `"low"` (more permissive)
 - **action**: `"auto"` (default), `"generate"` (force new image), `"edit"` (force edit of in-context image)
 - **partial_images**: `0`-`3` — stream partial images during generation
@@ -312,7 +318,7 @@ resp = create_image(
 print("Generating reference image...")
 resp = create_image(
     prompt="A lone astronaut standing on a red desert planet, cinematic lighting",
-    model="gpt-5.6-terra"
+    model="gpt-6.1-terra"
 )
 
 # Step 2: Wait for completion
@@ -383,7 +389,7 @@ download_image(resp4.id, filename="logo_final.png")
 # Generate base product image
 resp = create_image(
     prompt="luxury perfume bottle on marble surface, studio lighting",
-    model="gpt-5.6-terra"
+    model="gpt-6.1-terra"
 )
 get_image_status(resp.id)  # wait
 download_image(resp.id, filename="perfume_base.png")
@@ -413,11 +419,7 @@ download_image(resp3.id, filename="perfume_luxury.png")
 # Add logo to shirt
 resp = create_image(
     prompt="place the logo on the chest area of the shirt",
-    input_images=["company_shirt.jpg", "company_logo.png"],
-    tool_config=ImageGeneration(
-        type="image_generation",
-        input_fidelity="high"  # Preserve quality
-    )
+    input_images=["company_shirt.jpg", "company_logo.png"],  # inputs are always high fidelity
 )
 
 get_image_status(resp.id)  # wait
@@ -471,8 +473,7 @@ create_image(prompt="...", tool_config=config)
 ```python
 config = ImageGeneration(
     type="image_generation",
-    model="gpt-image-1-mini",  # Faster model
-    quality="medium"
+    quality="low"  # Fastest; the default model handles drafts
 )
 create_image(prompt="...", tool_config=config)
 ```
