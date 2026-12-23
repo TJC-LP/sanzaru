@@ -39,6 +39,7 @@ import anyio
 import httpx
 from pydantic import BaseModel, Field
 
+from ..config import logger
 from ..storage.factory import get_storage
 from ..storage.protocol import PathType
 from ..user_context import get_user_context
@@ -160,25 +161,35 @@ def cancel_marker_name(task_id: str) -> str:
     return record_name(task_id).removesuffix(".json") + ".cancel.json"
 
 
+def first_copy_name(task_id: str) -> str:
+    """The record as created, written once and never rewritten: what `load` falls back to."""
+    return record_name(task_id).removesuffix(".json") + ".first.json"
+
+
+async def create(record: TaskRecord) -> None:
+    """Write a new task's record, and a second copy that no later write touches.
+
+    `save` rewrites the record in place, so a process killed mid-write (or a disk that
+    fills up) can leave the only copy unreadable, and with it the provider job id of a
+    render already paid for. The record itself must be written; the spare is best effort.
+    """
+    await save(record)
+    try:
+        await get_storage().write(
+            record.path_type, first_copy_name(record.task_id), record.model_dump_json().encode("utf-8")
+        )
+    except Exception:  # noqa: BLE001 - the task works without its spare copy
+        logger.warning("task %s: could not write the spare record", record.tool, exc_info=True)
+
+
 async def save(record: TaskRecord) -> None:
     record.touch()
     await get_storage().write(record.path_type, record_name(record.task_id), record.model_dump_json().encode("utf-8"))
 
 
-async def load(task_id: str) -> TaskRecord:
-    """Read a task for the current caller, or raise `UnknownTaskError`.
-
-    Owner mismatch, an expired TTL, a record from an incompatible version and a
-    file that does not parse all read as unknown: none of them is something the
-    caller can act on except by not asking again.
-
-    A storage failure is different: the task may be fine, and a client treats
-    "not found" as final. It is retried here, then raised as `TaskStorageError`.
-    """
-    path_type = path_type_of(task_id)
+async def _read_record(task_id: str, path_type: PathType, name: str) -> dict[str, object] | None:
+    """The file's JSON object, or None if it still does not parse after every attempt."""
     storage = get_storage()
-    name = record_name(task_id)
-    data: dict[str, object] | None = None
     for attempt in range(_READ_ATTEMPTS):
         last = attempt + 1 == _READ_ATTEMPTS
         try:
@@ -200,8 +211,30 @@ async def load(task_id: str) -> TaskRecord:
             if not last:
                 await anyio.sleep(_READ_BACKOFF_SECONDS * (attempt + 1))
             continue
-        data = parsed if isinstance(parsed, dict) else None
-        break
+        return parsed if isinstance(parsed, dict) else None
+    return None
+
+
+async def load(task_id: str) -> TaskRecord:
+    """Read a task for the current caller, or raise `UnknownTaskError`.
+
+    Owner mismatch, an expired TTL, a record from an incompatible version and a
+    file that does not parse all read as unknown: none of them is something the
+    caller can act on except by not asking again.
+
+    A storage failure is different: the task may be fine, and a client treats
+    "not found" as final. It is retried here, then raised as `TaskStorageError`.
+
+    A record that stays unparseable was cut off mid-write. The spare from `create`
+    stands in for it: still `working`, with the provider job id, so the next poll
+    re-reads the provider (or the staleness check settles a dead background task)
+    and that write repairs the record.
+    """
+    path_type = path_type_of(task_id)
+    data = await _read_record(task_id, path_type, record_name(task_id))
+    if data is None:
+        logger.warning("tasks: a task record is damaged; reading its spare copy")
+        data = await _read_record(task_id, path_type, first_copy_name(task_id))
     if data is None or data.get("version") != RECORD_VERSION:
         raise UnknownTaskError(task_id)
     try:

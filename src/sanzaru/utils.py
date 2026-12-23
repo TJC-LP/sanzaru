@@ -74,13 +74,13 @@ def validate_resource_id(value: str, param: str) -> str:
 # integrity is enforced where it can be exact: the signature over run id, act id
 # and an audio digest.
 #
-# MCP task records (`sanzaru-task_<digest>.json` and its `.cancel.json` marker, see
-# `mcp_tasks/store.py`) are the other unambiguous shape. Their names are digests
+# MCP task records (`sanzaru-task_<digest>.json` with its `.cancel.json` marker and
+# `.first.json` spare, see `mcp_tasks/store.py`) are the other unambiguous shape. Their names are digests
 # of a secret task id, so guessing one already needs the id; the reservation is
 # the cheap second check that keeps a caller-chosen output from landing on one.
 _RESERVED_NAME_PATTERNS = (
     re.compile(r"simrun_[A-Za-z0-9_-]+\.json", re.IGNORECASE),
-    re.compile(r"sanzaru-task_[0-9a-f]+(\.cancel)?\.json", re.IGNORECASE),
+    re.compile(r"sanzaru-task_[0-9a-f]+(\.cancel|\.first)?\.json", re.IGNORECASE),
 )
 
 

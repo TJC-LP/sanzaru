@@ -602,8 +602,8 @@ class TestIdsAndRecords:
         with TestClient(server.build_http_app()) as client:
             task_id = _call(client, "create_video", {"prompt": "x"})["result"]["taskId"]
         names = [p.name for p in media["video"].iterdir()]
-        assert names == [store.record_name(task_id)]
-        assert task_id not in names[0]
+        assert sorted(names) == sorted([store.record_name(task_id), store.first_copy_name(task_id)])
+        assert not any(task_id in name for name in names)
 
     def test_record_names_are_reserved_from_caller_chosen_outputs(self):
         from sanzaru.utils import reject_reserved_name
@@ -613,6 +613,8 @@ class TestIdsAndRecords:
             reject_reserved_name(name)
         with pytest.raises(ValueError, match="reserved"):
             reject_reserved_name(store.cancel_marker_name("tkv_x"))
+        with pytest.raises(ValueError, match="reserved"):
+            reject_reserved_name(store.first_copy_name("tkv_x"))
 
 
 # ---------------------------------------------------------------------------
@@ -677,6 +679,26 @@ class TestNeverLoseASubmittedJob:
         assert "error" not in reply, reply
         assert reply["result"]["resultType"] == "complete"
         assert _payload(reply["result"])["filename"] == "ep.mp3"
+
+    @pytest.mark.parametrize("damage", [b"", b'{"version": 1, "task_'])
+    def test_a_record_cut_off_mid_write_keeps_the_job_and_repairs_itself(
+        self, server, media, monkeypatch, mocker, damage
+    ):
+        monkeypatch.setattr("sanzaru.mcp_tasks.store._READ_BACKOFF_SECONDS", 0)
+        mocker.patch("sanzaru.tools.video.create_video", return_value=_QUEUED)
+        status = mocker.patch(
+            "sanzaru.tools.video.get_video_status",
+            return_value={"id": JOB, "status": "completed", "done": True, "error": None, "video_url": "https://x/v"},
+        )
+        mocker.patch("sanzaru.tools.video.download_video", return_value={"filename": f"{JOB}.mp4"})
+        with TestClient(server.build_http_app()) as client:
+            task_id = _call(client, "create_video", {"prompt": "x"})["result"]["taskId"]
+            path = media["video"] / store.record_name(task_id)
+            path.write_bytes(damage)  # killed between the truncate and the write
+            done = _get(client, task_id)["result"]
+        assert status.call_args.args == (JOB,)
+        assert done["status"] == "completed"
+        assert json.loads(path.read_bytes())["status"] == "completed"
 
     def test_a_video_task_survives_a_server_restart(self, monkeypatch, tmp_path, media, mocker):
         mocker.patch("sanzaru.tools.video.create_video", return_value=_QUEUED)
@@ -760,6 +782,33 @@ class TestBackgroundLifecycle:
         assert still_running is False
         assert reply["status"] == "failed"
         assert "stopped reporting progress" in reply["error"]["message"]
+
+    @pytest.mark.parametrize("storage_recovers", [True, False])
+    def test_a_finished_podcast_is_never_reported_lost_over_its_last_write(
+        self, server, media, monkeypatch, mocker, storage_recovers
+    ):
+        monkeypatch.setattr("sanzaru.mcp_tasks.extension.FINAL_SAVE_BACKOFF_SECONDS", (0.01, 0.01))
+        real_save, failures = store.save, []
+
+        async def flaky_save(record):
+            if record.terminal and not (storage_recovers and failures):
+                failures.append(record.status)
+                raise httpx.ConnectError("storage is down")
+            await real_save(record)
+
+        mocker.patch("sanzaru.mcp_tasks.store.save", side_effect=flaky_save)
+        mocker.patch("sanzaru.tools.podcast.generate_podcast", return_value={"filename": "ep.mp3"})
+        with TestClient(server.build_http_app()) as client:
+            task_id = _call(client, "generate_podcast", _SCRIPT)["result"]["taskId"]
+            deadline = time.monotonic() + 5
+            while len(failures) < (1 if storage_recovers else 3) and time.monotonic() < deadline:
+                time.sleep(0.01)
+            # Long past the staleness limit, which used to turn this into `failed: run it again`.
+            mocker.patch("sanzaru.mcp_tasks.extension.time.time", return_value=time.time() + 600)
+            done = _until(client, task_id, lambda r: r["result"]["status"] != "working")["result"]
+        assert failures
+        assert done["status"] == "completed"
+        assert _payload(done["result"])["filename"] == "ep.mp3"
 
     def test_shutdown_mid_task_records_it_failed(self, server, mocker):
         import anyio

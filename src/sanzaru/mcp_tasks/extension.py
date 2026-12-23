@@ -87,6 +87,10 @@ PROVIDER_RETRY_SECONDS = 30 * 60.0
 #: the job, so they are retried like a 5xx rather than ending a billed render.
 _RETRYABLE_4XX = frozenset({401, 402, 403, 408, 409, 429})
 
+#: Waits between attempts at a background task's final write. Losing it would report
+#: finished, paid-for work as `failed` ("run it again"), so it is worth a few seconds.
+FINAL_SAVE_BACKOFF_SECONDS = (0.5, 1.0, 2.0, 4.0)
+
 RouteKind = Literal["video", "image", "background"]
 
 
@@ -346,6 +350,8 @@ class BackgroundRunner:
         self._groups: list[TaskGroup] = []
         self._active: dict[str, anyio.CancelScope] = {}
         self._cancelled: set[str] = set()
+        #: Final states not in storage yet, or not at all if every write failed.
+        self._unsaved: dict[str, TaskRecord] = {}
 
     @asynccontextmanager
     async def running(self):  # noqa: ANN201 - an async context manager
@@ -363,6 +369,31 @@ class BackgroundRunner:
 
     def owns(self, task_id: str) -> bool:
         return task_id in self._active
+
+    def unsaved(self, task_id: str) -> TaskRecord | None:
+        """The finished record of a task whose final write has not landed, if this process has it."""
+        return self._unsaved.get(task_id)
+
+    async def save_final(self, record: TaskRecord, backoff: Sequence[float] = ()) -> None:
+        """Write a background task's final state, unless another process already wrote one.
+
+        Until a write succeeds the record stays in `_unsaved`, where `tasks/get` on this
+        process finds it: the work is done and must not go stale into `failed`.
+        """
+        self._unsaved[record.task_id] = record
+        for delay in (*backoff, None):
+            if await _ended_elsewhere(record):
+                logger.warning("task %s: another process already ended it; keeping that state", record.tool)
+                break
+            try:
+                await store.save(record)
+                break
+            except Exception:  # noqa: BLE001 - retried, then answered from memory
+                logger.warning("task %s: could not write its final state", record.tool, exc_info=True)
+            if delay is None:
+                return
+            await anyio.sleep(delay)
+        self._unsaved.pop(record.task_id, None)
 
     def start(self, record: TaskRecord, call: ToolCall) -> None:
         """Spawn the work. Called from inside the request, so the task inherits its contextvars.
@@ -449,11 +480,11 @@ class BackgroundRunner:
                     record.error = {"code": INTERNAL_ERROR, "message": f"{record.tool} crashed: {exc}"[:500]}
                 record.status = "failed"
                 record.status_message = None
-                await self._save_quietly(record)
+                await self.save_final(record, FINAL_SAVE_BACKOFF_SECONDS)
             elif task_id in self._cancelled:
                 record.status = "cancelled"
                 record.status_message = f"Cancelled after {_elapsed(started)}"
-                await self._save_quietly(record)
+                await self.save_final(record, FINAL_SAVE_BACKOFF_SECONDS)
         self._cancelled.discard(task_id)
 
     async def _settle_result(self, record: TaskRecord, result: HandlerResult, started: float) -> None:
@@ -469,24 +500,13 @@ class BackgroundRunner:
                 "code": INTERNAL_ERROR,
                 "message": f"{record.tool} asked for input, which tasks do not relay",
             }
-        await self._save_quietly(record)
+        await self.save_final(record, FINAL_SAVE_BACKOFF_SECONDS)
 
     async def _settle_failed(self, record: TaskRecord, message: str) -> None:
         record.status = "failed"
         record.error = {"code": INTERNAL_ERROR, "message": message}
         record.status_message = None
-        await self._save_quietly(record)
-
-    @staticmethod
-    async def _save_quietly(record: TaskRecord) -> None:
-        """Write a background task's final state, unless another process already wrote one."""
-        if await _ended_elsewhere(record):
-            logger.warning("task %s: another process already ended it; keeping that state", record.tool)
-            return
-        try:
-            await store.save(record)
-        except Exception:  # noqa: BLE001 - nothing left to report it to; the staleness check covers it
-            logger.exception("task %s: could not write its final state", record.tool)
+        await self.save_final(record)  # one attempt: do not hold up the shutdown
 
 
 # ---------------------------------------------------------------------------
@@ -549,7 +569,7 @@ class Tasks(Extension):
         )
         # Durable before returned (SEP-2663): the id must resolve on the first tasks/get.
         try:
-            await store.save(record)
+            await store.create(record)
         except Exception:  # noqa: BLE001 - nothing has run and no id has gone out yet
             # A read-only media directory, a full disk or a storage 5xx: the task
             # cannot be tracked, but the tool may not need to write at all (the
@@ -580,7 +600,7 @@ class Tasks(Extension):
             poll_interval_ms=route.poll_interval_ms,
         )
         try:
-            await store.save(record)
+            await store.create(record)
         except Exception:  # noqa: BLE001 - the job is already submitted and billed; never lose its id
             # Higgsfield/OpenAI accepted the job before this write. Failing the call
             # now would hide the job id from the caller with the render still billed,
@@ -637,6 +657,10 @@ class Tasks(Extension):
     async def _check_alive(self, record: TaskRecord) -> TaskRecord:
         if self._runner.owns(record.task_id):
             return record
+        finished = self._runner.unsaved(record.task_id)
+        if finished is not None:
+            await self._runner.save_final(finished)  # storage may be back; answer either way
+            return finished
         if time.time() - record.updated_at <= STALE_AFTER_SECONDS:
             return record
         record.status = "failed"

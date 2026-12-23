@@ -569,12 +569,15 @@ No released `mcp` has Tasks (python-sdk #2806). `Skills` arrived in 2.4.0 as the
   output answers 403) or a job with no output ends at once.
 - **A terminal record is final.** A background owner re-reads its record before each heartbeat
   and its final write, and stops if another replica already ended the task (`_ended_elsewhere`).
-- **Records are the only state**, one JSON file per task in the storage backend: the id is a
+- **Records are the only state**, one JSON file per task (plus a spare) in the storage backend: the id is a
   192-bit bearer token, the filename is its digest (reserved in `reject_reserved_name`), every
   read checks the owner identity and answers "not found" for anyone else. Storage writes are
   not atomic, so `store.load` re-reads a record that fails to parse before calling it unknown.
   A storage *error* is never "not found", which clients treat as final: it is retried, then
-  raised as `TaskStorageError` (-32603).
+  raised as `TaskStorageError` (-32603). New records go through `store.create`, which also writes
+  a never-rewritten `.first.json` spare for `load` to fall back on when a kill mid-write damages
+  the record; a background task's final write is retried, then answered from memory
+  (`BackgroundRunner.save_final`), so finished, paid-for work is not reported as lost.
 - **Skills are package data** (`src/sanzaru/skills/`) with byte-identical copies in
   `plugin/skills/` (a test enforces it). `sanzaru-cli` is plugin-only. Keep
   `SERVER_INSTRUCTIONS` sufficient without skills: several Claude surfaces do not load them.

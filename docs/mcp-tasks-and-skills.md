@@ -70,7 +70,7 @@ the inline call would have returned.
 
 ### Records
 
-Every task, of either kind, has one small JSON record in the storage backend, in the directory
+Every task, of either kind, has a small JSON record in the storage backend, in the directory
 of the tool's media type. It sits next to the `simrun_<id>.json` manifests.
 
 - **The task id is a bearer token.** It has the form `tk<v|r|a>_<192 random bits>`; the letter
@@ -91,6 +91,12 @@ of the tool's media type. It sits next to the `simrun_<id>.json` manifests.
 - **A storage error is not "not found".** Clients treat "not found" as final, so a read that fails
   (too many open files, a Databricks 5xx) is retried the same way and then answers `-32603`, and the
   next poll can succeed.
+- **A damaged record does not lose the job.** A process killed mid-write can leave the record
+  unreadable for good. A second copy, `sanzaru-task_<digest>.first.json`, is written once at
+  creation and never rewritten; `store.load` falls back to it, and the next poll repairs the record.
+- **A finished background task's last write is retried** for about 8 s. If storage stays down, the
+  process that ran the task keeps the result in memory and answers `tasks/get` from it. Another
+  replica, or a restart in that window, still sees the task go stale and `failed`.
 - **Records are never deleted.** The storage protocol has no delete operation, the same as
   run checkpoints. An expired record stops resolving.
 
