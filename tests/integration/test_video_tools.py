@@ -22,7 +22,27 @@ RID = "d7e6c0f3-6699-4f6c-bb45-2ad7fd9158ff"
 JOB = f"hf_{RID}"
 PRIOR = "hf_11111111-2222-4333-8444-555555555555"
 KLING_ESTIMATE = {"type": "estimate", "credits": "5.544", "usd": "0.347", "discount": None}
-SEEDANCE_ESTIMATE = {"type": "description", "pricing_description": "roughly $0.4622 per second at 720p"}
+SEEDANCE_ESTIMATE = {
+    "type": "description",
+    "pricing_description": (
+        "Standard self-serve rates in USD per video second: 480p: $0.1177; 720p: $0.2647. "
+        "Total price = selected rate × output duration in seconds."
+    ),
+}
+VIDEO_INPUT_ESTIMATE = {
+    "type": "description",
+    "pricing_description": (
+        "Standard self-serve rates in USD per video second: 480p: $0.1387; 720p: $0.3264. "
+        "Total price = selected rate × that duration in seconds; input duration is not added again."
+    ),
+}
+KLING_PROSE = {
+    "type": "description",
+    "pricing_description": (
+        "Standard self-serve rates in USD per second of output video at 720p: audio off (sound=off): $0.0714; "
+        "audio on (sound=on): $0.1071. Total price = selected rate × output duration in seconds."
+    ),
+}
 
 
 def _mp4(seconds: float, timescale: int = 1000) -> bytes:
@@ -145,12 +165,25 @@ class TestCreateVideo:
         assert job["id"] == JOB and job["status"] == "queued"
         assert job["cost"]["basis"] == "api" and job["cost"]["usd"] == pytest.approx(0.347)
 
-    async def test_default_model_is_seedance_priced_locally(self, install):
+    async def test_default_model_is_seedance_priced_from_its_published_rate(self, install):
         fake = install(FakeHiggsfield(estimate=SEEDANCE_ESTIMATE))
         job = await video.create_video("waves", duration=5, resolution="720p", aspect_ratio="16:9")
         assert fake.submits()[0].url.path == "/bytedance/seedance-2.5/text-to-video"
-        assert job["cost"]["basis"] == "local_table"
-        assert job["cost"]["usd"] == pytest.approx(2.311, abs=1e-3)
+        assert job["cost"]["basis"] == "api_rate"
+        assert job["cost"]["usd"] == pytest.approx(1.3235, abs=1e-4)
+
+    async def test_a_kling_job_priced_in_prose_runs_under_its_cap(self, install):
+        """2026-12-23: every Kling job with a cap was refused as unpriced, however generous the cap."""
+        fake = install(FakeHiggsfield(estimate=KLING_PROSE))
+        job = await video.create_video("x", model="kling-3.0-std", duration=3, audio=False, max_cost_usd=0.25)
+        assert job["cost"]["basis"] == "api_rate" and job["cost"]["usd"] == pytest.approx(0.2142)
+        assert len(fake.submits()) == 1
+
+    async def test_a_kling_job_priced_in_prose_is_still_capped(self, install):
+        fake = install(FakeHiggsfield(estimate=KLING_PROSE))
+        with pytest.raises(CostCapExceededError, match=r"\$0\.32"):
+            await video.create_video("x", model="kling-3.0-std", duration=3, max_cost_usd=0.25)
+        assert fake.submits() == []
 
     async def test_image_to_video_uploads_the_reference_then_sends_its_url(self, install, storage):
         (storage / "images" / "cat.png").write_bytes(b"\x89PNG....")
@@ -214,7 +247,7 @@ class TestCostCap:
                 return super().__call__(request)
 
         fake = install(Down())
-        job = await video.create_video("x", model="kling-3.0-std")
+        job = await video.create_video("x", model="vendor/new-model/text-to-video")
         assert job["cost"]["basis"] == "unavailable"
         assert len(fake.submits()) == 1
 
@@ -228,7 +261,7 @@ class TestCostCap:
 
         fake = install(Down())
         with pytest.raises(UnpricedVideoError):
-            await video.create_video("x", model="kling-3.0-std", max_cost_usd=1)
+            await video.create_video("x", model="vendor/new-model/text-to-video", max_cost_usd=1)
         assert fake.submits() == []
 
     async def test_a_rejected_estimate_is_a_usage_error(self, install):
@@ -253,15 +286,14 @@ class TestCostCap:
 
 
 class TestEditExtend:
-    async def test_extend_uploads_the_source_and_bills_its_duration(self, install, storage):
+    async def test_extend_uploads_the_source_and_bills_only_what_it_adds(self, install, storage):
         (storage / "videos" / "clip.mp4").write_bytes(_mp4(5.0))
         fake = install(FakeHiggsfield(estimate=SEEDANCE_ESTIMATE))
         job = await video.extend_video("the waves crash", "clip.mp4", duration=5, resolution="480p")
         body = _body(fake.submits()[0])
         assert fake.submits()[0].url.path == "/bytedance/seedance-2.5/video-extend"
         assert body["video_url"] == "https://files.test/u1" and body["duration"] == 5
-        assert job["cost"]["basis"] == "local_table"
-        assert job["cost"]["usd"] is not None and job["cost"]["usd"] > 0
+        assert job["cost"]["basis"] == "api_rate" and job["cost"]["usd"] == pytest.approx(5 * 0.1177, abs=1e-4)
 
     async def test_edit_sends_no_duration(self, install, storage):
         (storage / "videos" / "clip.mp4").write_bytes(_mp4(4.0))
@@ -276,16 +308,16 @@ class TestEditExtend:
         assert fake.puts() == []
         assert _body(fake.submits()[0])["video_url"] == "https://cdn.test/o.mp4"
 
-    async def test_a_chained_extend_is_priced_from_ranged_reads_of_the_prior_output(self, install):
-        """Live smoke 2026-09-28 found this refused as unpriced: the source duration was never read."""
-        fake = install(FakeHiggsfield(estimate=SEEDANCE_ESTIMATE))
-        job = await video.extend_video("more", PRIOR, duration=4, resolution="480p", max_cost_usd=5)
-        assert job["cost"]["basis"] == "local_table" and job["cost"]["usd"] is not None
+    async def test_a_chained_edit_is_priced_from_ranged_reads_of_the_prior_output(self, install):
+        """An edit bills its source's length, so a job-id source has to be measured."""
+        fake = install(FakeHiggsfield(estimate=VIDEO_INPUT_ESTIMATE))
+        job = await video.edit_video("bluer", PRIOR, resolution="480p", max_cost_usd=1)
+        assert job["cost"]["basis"] == "api_rate" and job["cost"]["usd"] == pytest.approx(5 * 0.1387, abs=1e-4)
         ranged = [r for r in fake.requests if r.url.host == "cdn.test"]
         assert ranged and all("Range" in r.headers for r in ranged)
         assert fake.puts() == [] and len(fake.submits()) == 1
 
-    async def test_extend_cap_uses_the_local_price_before_uploading(self, install, storage):
+    async def test_extend_cap_is_enforced_before_uploading(self, install, storage):
         (storage / "videos" / "clip.mp4").write_bytes(_mp4(10.0))
         fake = install(FakeHiggsfield(estimate=SEEDANCE_ESTIMATE))
         with pytest.raises(CostCapExceededError):

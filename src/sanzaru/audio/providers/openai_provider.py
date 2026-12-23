@@ -37,6 +37,17 @@ from measurements on 2026-12-09:
   ordinary words: by letters, good reads scored >= 0.99 and failures <= 0.81.
   Numbers include Roman numerals, which are letters: "Henry VIII." came back as
   "Henry the Eighth." in 1 of 3 renders (0.67), so they are not scored either.
+- **The transcript is not proof of what the audio says**, so the audio is
+  checked too (`_misreading`). Measured 2026-12-23: the model sometimes speaks
+  an introduction of its own ("All right, let me read that script aloud,
+  exactly as written.") that its transcript omits, in 2 of 173 chunks of ~600
+  characters and 2 of 18 longer readings, all of which scored >= 0.997 by
+  `read_coverage`. It also loses its place between near-identical paragraphs.
+  Only listening finds either, so each render is transcribed and re-rendered
+  when words were added or dropped. Unlike the transcript check this one never
+  fails the chunk: the listener errs too, on exactly the repetitive text that
+  trips the reader, so after the last attempt the closest take is returned
+  with a warning, and a transcription that fails skips the check.
 - **Connections fail transiently** ("timed out during opening handshake", 3 in
   288 sessions at 8 in flight), and the HTTP client's automatic retries do not
   cover a WebSocket, so connection errors go through the same attempt loop.
@@ -75,6 +86,7 @@ from ..constants import (
     TTSProviderName,
     TTSVoice,
 )
+from ..verification import TRANSCRIBE_MAX_BYTES, misread_passages, transcribe_bytes
 from .base import SpeechRequest, env_concurrency
 
 if TYPE_CHECKING:
@@ -122,6 +134,9 @@ _ROMAN_NUMERAL = re.compile(r"\b([A-Z][A-Za-z'\u2019]*\s+)(?=[XVI])X{0,3}(?:IX|I
 _TIMEOUT_BASE_SECONDS = 60.0
 _TIMEOUT_SECONDS_PER_CHAR = 0.05
 _BACKOFF_SECONDS = 1.0
+# Bounds the listening pass, for the same reason: past it the render is kept
+# unchecked rather than held.
+_LISTEN_TIMEOUT_SECONDS = 60.0
 _RETRYABLE_STATUS = frozenset((408, 429, 500, 502, 503, 504))
 
 _SAMPLE_RATE = 24000  # Realtime PCM16 mono; audio.realtime.types.REALTIME_SAMPLE_RATE
@@ -272,14 +287,11 @@ class OpenAITTSProvider:
         _require_mp3_encoder()
 
     async def synthesize_chunk(self, request: SpeechRequest) -> bytes:
-        pcm = await self._read_aloud(request)
+        """mp3 for one chunk, re-rendered until both the transcript and the audio match the text."""
         from ..realtime.mixdown import encode_pcm
 
-        return await anyio.to_thread.run_sync(encode_pcm, pcm)
-
-    async def _read_aloud(self, request: SpeechRequest) -> bytes:
-        """PCM for one chunk, re-rendered until the transcript matches the text."""
         last: TTSAPIError | None = None
+        closest: tuple[int, str, bytes] | None = None  # (words astray, what was wrong, mp3)
         for attempt in range(1, READ_ATTEMPTS + 1):
             if attempt > 1:
                 await anyio.sleep(_BACKOFF_SECONDS * (attempt - 1))
@@ -297,14 +309,42 @@ class OpenAITTSProvider:
                 # Off the loop: ~0.3 s on a 4000-character chunk.
                 score = await anyio.to_thread.run_sync(read_coverage, request.text, transcript)
                 if pcm and score >= READ_MIN_COVERAGE:
-                    return pcm
-                last = _RetryableReadError(
-                    f"{request.model} did not read the text as written (its transcript covers {score:.0%} of it, "
-                    f"said: {_clip(transcript)!r})"
-                )
+                    mp3 = await anyio.to_thread.run_sync(encode_pcm, pcm)
+                    astray, problem = await _misreading(request.text, mp3)
+                    if not problem:
+                        return mp3
+                    if closest is None or astray < closest[0]:
+                        closest = (astray, problem, mp3)
+                    last = _RetryableReadError(f"the audio does not match the text: {problem}")
+                else:
+                    last = _RetryableReadError(
+                        f"{request.model} did not read the text as written (its transcript covers {score:.0%} of it, "
+                        f"said: {_clip(transcript)!r})"
+                    )
             logger.warning("OpenAI speech attempt %d/%d failed: %s", attempt, READ_ATTEMPTS, last)
+        if closest is not None:
+            logger.warning("OpenAI speech: keeping the closest of %d takes, which %s", READ_ATTEMPTS, closest[1])
+            return closest[2]
         assert last is not None
         raise TTSAPIError(f"OpenAI speech failed after {READ_ATTEMPTS} attempts: {last}") from last
+
+
+async def _misreading(text: str, mp3: bytes) -> tuple[int, str]:
+    """Listen to a render: `(words astray, description)`, or `(0, "")` when it matches or was not checked."""
+    if not _letters(text):
+        return 0, ""
+    if len(mp3) > TRANSCRIBE_MAX_BYTES:
+        logger.warning("OpenAI speech: a %.0f MB render is too large to transcribe - not checked", len(mp3) / 1e6)
+        return 0, ""
+    try:
+        with anyio.fail_after(_LISTEN_TIMEOUT_SECONDS):
+            heard = await transcribe_bytes(mp3, "speech.mp3")
+    except Exception as exc:  # noqa: BLE001 - the render is paid for; a failed check must not lose it
+        logger.warning("OpenAI speech: could not transcribe a render to check it (%r) - returning it unchecked", exc)
+        return 0, ""
+    added, dropped = await anyio.to_thread.run_sync(misread_passages, text, heard)
+    problems = [f"adds {_clip(passage)!r}" for passage in added] + [f"drops {_clip(passage)!r}" for passage in dropped]
+    return sum(len(passage.split()) for passage in added + dropped), "; ".join(problems[:3])
 
 
 async def _render(request: SpeechRequest) -> tuple[bytes, str]:

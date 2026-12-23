@@ -94,6 +94,14 @@ class LocalStorageBackend:
             await f.write(data)
         return str(file_path)
 
+    async def check_writable(self, path_type: PathType, filename: str) -> None:
+        self._check_symlink(path_type, filename)
+        file_path = self._safe(path_type, filename, allow_create=True)
+        if file_path.is_dir():
+            raise ValueError(f"'{filename}' is a directory, not a filename")
+        if not file_path.parent.is_dir():
+            raise ValueError(f"the directory for '{filename}' does not exist")
+
     async def write_stream(self, path_type: PathType, filename: str, chunks: AsyncIterator[bytes]) -> str:
         self._check_symlink(path_type, filename)
         file_path = self._safe(path_type, filename, allow_create=True)

@@ -57,8 +57,8 @@ sanzaru video wait "$ID" --download -o ./out/clip.mp4 --timeout 100s
 
 Every submit is **estimated before it is sent** and the envelope carries `result.cost`
 (`usd`, `basis`). Use `--dry-run` to see the price for free and `--max-cost USD` to refuse anything
-over budget. Models (`--model`): `seedance-2.5` (default; 4-30 s, 480p/720p, ~$0.46/s @720p,
-~$0.21/s @480p), `kling-3.0-std|pro|4k` (3-15 s, ~$0.35/$0.46/$1.16 per 5 s), `kling-3.0-turbo`,
+over budget. Models (`--model`): `seedance-2.5` (default; 4-30 s, 480p/720p, ~$0.26/s @720p,
+~$0.12/s @480p), `kling-3.0-std|pro|4k` (3-15 s, ~$0.54/$0.72/$1.58 per 5 s), `kling-3.0-turbo`,
 or any catalog slug (`sanzaru video models --catalog`) with `--arg KEY=JSON` for its parameters.
 
 ```bash
@@ -68,7 +68,7 @@ sanzaru video extend "$ID" "a gull crosses the frame" --duration 5 --max-cost 3 
 sanzaru video edit ./out/w.mp4 "make it snowing" --resolution 480p --max-cost 2 -o ./out/snow.mp4
 ```
 
-`edit`/`extend` bill the source clip as well as the output. `video cancel ID` refunds a job still
+`edit` bills the source clip's length, `extend` only the added seconds. `video cancel ID` refunds a job still
 queued. Higgsfield keeps outputs ~7 days — download (`-o` / `--download`) anything worth keeping.
 
 ## Choosing the right image command

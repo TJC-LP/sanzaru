@@ -12,6 +12,8 @@
 
 A **stateless**, lightweight **MCP** server **and agent CLI** that wraps **Higgsfield video generation** (Seedance 2.5, Kling 3.0) and **OpenAI's image, transcription, audio and TTS APIs**, plus ElevenLabs for podcasts.
 
+> **0.18.1:** OpenAI speech is now checked by listening to it: the model sometimes spoke an introduction of its own that its transcript hid, and such takes are re-rendered. Each OpenAI speech chunk therefore also makes one `gpt-transcribe` call. Video prices are read from Higgsfield's current per-second rates, so `max_cost_usd` works on Kling again and Seedance is no longer over-estimated; `SANZARU_HIGGSFIELD_PRICE_*` is gone.
+>
 > **0.18.0:** the MCP server now serves its own guidance as skills (Skills over MCP), on by default. MCP Tasks are opt-in with `SANZARU_TASKS=1`: on a client that supports them, video, `create_image` and podcast calls return a task instead of blocking. Nothing else changes for existing callers. Installs older than 0.17.0 lose OpenAI speech on 2027-01-06.
 >
 > **0.17.0:** OpenAI shuts down `/v1/audio/speech` on 2027-01-06, so OpenAI speech now runs on `gpt-realtime-2.1-mini` through the Realtime API. It needs the `ffmpeg` binary for every request, accepts `speed` 0.25–1.5 (was 4.0), and keeps 8 requests in flight by default (`SANZARU_OPENAI_MAX_CONCURRENCY=0` for unbounded). Old speech model names and the voices `fable`, `nova` and `onyx` map to working ones with a warning. OpenAI models that have already shut down (`dall-e-*`, `gpt-image-1`, `gpt-image-1.5`, `gpt-image-1-mini`) are no longer offered, and `create_image` and simulated podcasts move to GPT-6.x.

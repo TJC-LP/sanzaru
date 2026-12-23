@@ -70,6 +70,17 @@ class StorageBackend(Protocol):
         """
         ...
 
+    async def check_writable(self, path_type: PathType, filename: str) -> None:
+        """Refuse a name `write` would refuse, without writing anything.
+
+        For callers about to pay for the bytes: the same check inside `write`
+        fires only once they exist.
+
+        Raises:
+            ValueError: If the name is unusable or escapes the base path.
+        """
+        ...
+
     async def write_stream(self, path_type: PathType, filename: str, chunks: AsyncIterator[bytes]) -> str:
         """Write file from an async byte-chunk stream (e.g. video download).
 

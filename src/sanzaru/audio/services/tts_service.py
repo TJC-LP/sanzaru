@@ -51,7 +51,8 @@ class TTSService:
         Raises:
         ------
             ValueError: If `output_filename` lacks an audio extension
-                (`SAFE_AUDIO_EXTENSIONS`) or names run bookkeeping.
+                (`SAFE_AUDIO_EXTENSIONS`), names run bookkeeping, or could
+                not be written (a path outside the audio directory).
 
         """
         # Before synthesis, so a bad name costs nothing to discover. The same
@@ -61,6 +62,7 @@ class TTSService:
         # directory for /media to serve — and it is not a run manifest.
         if output_filename is not None:
             require_audio_name(output_filename, "output filename", is_output=True)
+            await self.file_repo.check_output_name(output_filename)
         tts = get_provider(provider)
         request = SpeechRequest(
             text=text_prompt,

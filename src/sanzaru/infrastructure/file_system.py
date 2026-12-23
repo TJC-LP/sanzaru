@@ -315,6 +315,19 @@ class FileSystemRepository:
             f"'{filename}' is {what} belonging to another run — refusing to overwrite it; choose another output name"
         )
 
+    async def check_output_name(self, filename: str) -> None:
+        """Refuse an output name `write_audio_file` would refuse, before the audio is paid for.
+
+        Raises:
+            ValueError: If the name escapes the audio directory, cannot be
+                written, or belongs to a recorded act.
+        """
+        await self._storage.check_writable("audio", filename)
+        try:
+            await self.refuse_clobbering_a_checkpoint(filename)
+        except AudioFileError as exc:
+            raise ValueError(str(exc)) from exc
+
     async def write_audio_file(self, filename: str, content: bytes, *, is_bookkeeping: bool = False) -> str:
         """Write audio content to a file asynchronously.
 

@@ -89,6 +89,8 @@ async def test_generated_filename_when_unspecified(openai_client, storage):
         ("simrun_victim.json", "unsupported audio format"),  # run bookkeeping; also not audio
         ("x.html", "unsupported audio format"),  # /media would have served this as a page
         ("notes", "has no audio extension"),
+        ("../../x.mp3", "path traversal"),  # was found only by the write, after the speech was billed
+        ("missing/x.mp3", "does not exist"),
     ],
 )
 async def test_a_bad_output_name_is_refused_before_synthesis(openai_client, storage, tmp_audio_path, name, reason):

@@ -48,8 +48,8 @@ lighting. **Describe only what changes.**
   matters: *"keep the actor's face and the camera move"*.
 - **`extend_video`** continues the shot: describe what happens **next**, in the same style —
   *"the door swings open and she steps into the rain"*. 4–30 s per extension.
-- Both **bill the source as well as the output** (at 0.6× the text-to-video rate), so a 5 s edit
-  costs about as much as 10 s of new footage at that rate.
+- An edit bills the **source's length** (rounded up), an extend only the **seconds it adds**, both at
+  about 1.2× the text-to-video rate.
 
 ## Models
 
@@ -64,13 +64,13 @@ lighting. **Describe only what changes.**
 
 ## Cost — draft cheap, then commit
 
-Prices measured 2026-09-28, before any account discount:
+Prices published 2026-12-23, before any account discount:
 
 | | 480p | 720p |
 |---|---|---|
-| Seedance 2.5, per second of output | ~$0.21 | ~$0.46 |
-| Seedance 2.5 edit/extend, per second of source + output | ~$0.12 | ~$0.28 |
-| Kling 3.0 std / pro / 4k, per 5 s | ~$0.35 / $0.46 / $1.16 | |
+| Seedance 2.5, per second of output | ~$0.12 | ~$0.26 |
+| Seedance 2.5 edit (source length) / extend (added seconds), per second | ~$0.14 | ~$0.33 |
+| Kling 3.0 std / pro / 4k with sound, per 5 s (fixed resolution) | ~$0.54 / $0.72 / $1.58 | |
 
 - **Every job is priced before it is submitted** and the cost comes back with it. Use
   `dry_run=true` to see the price for free, and `max_cost_usd` to refuse anything over budget —

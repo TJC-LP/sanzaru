@@ -57,9 +57,9 @@ follows the image: crop it first with `prepare_reference_image(aspect_ratio=...)
 
 ### Video (Higgsfield)
 - **`seedance-2.5`** (default): best quality, 4-30 s, native audio, edit/extend.
-  ~$0.46/s at 720p, ~$0.21/s at 480p
-- **`kling-3.0-std` / `-pro` / `-4k`**: 3-15 s, start + end frame; ~$0.35 / $0.46 / $1.16 per 5 s
-- **`kling-3.0-turbo`**: fastest, ~$0.31 per 5 s
+  ~$0.26/s at 720p, ~$0.12/s at 480p
+- **`kling-3.0-std` / `-pro` / `-4k`**: 3-15 s, start + end frame; ~$0.54 / $0.72 / $1.58 per 5 s
+- **`kling-3.0-turbo`**: fastest, ~$0.42-0.52 per 5 s
 - Every job is priced before submit — use `dry_run` to see the cost and `max_cost_usd` to cap it
 
 ### Image generation

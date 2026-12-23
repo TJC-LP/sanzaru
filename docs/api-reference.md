@@ -10,7 +10,7 @@ Video runs on **Higgsfield** (`HF_KEY`, 0.13.0+). OpenAI removed the Sora Videos
 return an `hf_<uuid>` id; wait with `wait_for([id], download=True)`.
 
 **Every job is priced before it is submitted.** The result carries `cost` = `{usd, credits,
-basis: "api" | "local_table" | "unpriced" | "unavailable", usd_after_discount,
+basis: "api" | "api_rate" | "local_table" | "unpriced" | "unavailable", usd_after_discount,
 pricing_description, note}`. `max_cost_usd` refuses an over-budget job (nothing uploaded or
 charged); `dry_run=True` validates and prices without submitting. The Higgsfield API is prepaid
 and billed separately from a Higgsfield app subscription.
@@ -60,8 +60,8 @@ Re-render (edit) or continue (extend) an existing clip with Seedance 2.5.
 - `model`, `resolution`, `audio`, `extra`, `max_cost_usd`, `dry_run`: as in `create_video`
 - `reference_images` (array of strings, optional): Guide images from the reference directory
 
-**Billing:** the source is billed as well as the output, at Seedance's 0.6× video-input rate
-(~$0.28 per billed second at 720p).
+**Billing:** the source clip's length, rounded up to a whole second, at Seedance's video-input
+rate (~$0.33/s at 720p, ~$0.14/s at 480p).
 
 ---
 

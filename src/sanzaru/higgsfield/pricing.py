@@ -2,34 +2,32 @@
 """What a Higgsfield video job will cost, before it is submitted.
 
 `POST /estimate/<slug>` is free and answers in one of two shapes: a numeric
-`{"type": "estimate", "usd", "credits", "discount"}` for most models, or only
-prose — `{"type": "description", "pricing_description"}` — for Seedance 2.5 and
-Wan 3.0. Seedance is the default model, so a `max_cost_usd` cap that trusted
-only the numeric shape would be unenforceable exactly where it matters most.
-Seedance's prose does state a precise formula, so it is priced locally:
+`{"type": "estimate", "usd", "credits", "discount"}`, or prose,
+`{"type": "description", "pricing_description"}`. On 2026-12-23 every curated
+model answered in prose, Kling included, which had been numeric in September.
+The prose is regular, one rate per tier and the formula:
 
-    billable tokens = ceil(width × height × (input video s + generated s) × 24 / 1024)
-    USD             = tokens / 1000 × rate   (0.0214 at 480p/720p, 0.0234 at 1080p)
+    Standard self-serve rates in USD per video second: 480p: $0.1177; 720p:
+    $0.2647; ... Total price = selected rate × output duration in seconds.
 
-which reproduces the published per-second rates exactly: 1280×720 →
-$0.4622/s, 854×480 → $0.2056/s. Input video seconds count, so an edit bills
-the source twice (the output is as long as the source) and an extend bills the
-source plus the added duration.
+so the price is read from it. The live rates come first because a table goes
+stale silently: the September one priced Seedance at 1.7x what the same
+response said it cost, and had no Kling rates at all, so `max_cost_usd`
+refused every Kling job once the numbers stopped coming. `FALLBACK_RATES` is
+used only when the estimate request fails or its wording is not recognised.
 
-Rates can go stale. `SANZARU_HIGGSFIELD_PRICE_<FAMILY>` overrides them
-(`0.0214` for every tier, or `0.0214,0.0234` for 480/720p and 1080p) — read
-from the real environment only: like `SANZARU_REALTIME_PRICE_*`, it is not on
-the `.env` allowlist, because a planted file must not be able to lower the
-prices a cost ceiling is enforced against.
+`described_rates` is deliberately strict. A price that is guessed low defeats
+the cap, so an unfamiliar formula ("× input plus output duration", a per-token
+rate) is not parsed, and a tier the request does not name is priced at the
+dearest rate it could mean.
 """
 
 from __future__ import annotations
 
-import logging
 import math
-import os
+import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 from typing_extensions import TypedDict
@@ -37,35 +35,40 @@ from typing_extensions import TypedDict
 from .errors import CostCapExceededError, UnpricedVideoError
 from .types import EstimateResponse
 
-logger = logging.getLogger("sanzaru")
-
-PRICES_CAPTURED = "2026-09-28"
+PRICES_CAPTURED = "2026-12-23"
 
 
 @dataclass(frozen=True, slots=True)
-class TokenPricing:
-    """USD per 1,000 video tokens, per resolution tier.
+class SecondRates:
+    """USD per billed second: by resolution, or by soundtrack (Kling std/pro)."""
 
-    `video_input_factor` scales the rate for jobs with a video input (edit,
-    extend). Seedance bills those at 0.6x — $0.01284/1k at 480/720p, per the
-    video-edit and video-extend estimate text captured 2026-09-28 — over
-    input *plus* generated seconds.
-    """
-
-    usd_per_1k_tokens: Mapping[str, float]
-    video_input_factor: float = 1.0
+    by_resolution: Mapping[str, float] = field(default_factory=dict)
+    by_sound: Mapping[str, float] = field(default_factory=dict)
 
 
-PRICES: dict[str, TokenPricing] = {
-    "seedance-2.5": TokenPricing(
-        usd_per_1k_tokens={"480p": 0.0214, "720p": 0.0214, "1080p": 0.0234}, video_input_factor=0.6
-    ),
+_SEEDANCE = SecondRates(by_resolution={"480p": 0.1177, "720p": 0.2647, "1080p": 0.6518, "4k": 1.1052})
+_SEEDANCE_VIDEO_INPUT = SecondRates(by_resolution={"480p": 0.1387, "720p": 0.3264, "1080p": 0.7858, "4k": 1.2309})
+
+# Keyed by curated model id and operation. Text and image share a rate.
+FALLBACK_RATES: dict[tuple[str, str], SecondRates] = {
+    ("seedance-2.5", "text"): _SEEDANCE,
+    ("seedance-2.5", "image"): _SEEDANCE,
+    ("seedance-2.5", "edit"): _SEEDANCE_VIDEO_INPUT,
+    ("seedance-2.5", "extend"): _SEEDANCE_VIDEO_INPUT,
+    **{
+        (model, operation): rates
+        for model, rates in {
+            "kling-3.0-std": SecondRates(by_sound={"off": 0.0714, "on": 0.1071}),
+            "kling-3.0-pro": SecondRates(by_sound={"off": 0.0962, "on": 0.1443}),
+            "kling-3.0-4k": SecondRates(by_resolution={"4k": 0.3151}),
+            "kling-3.0-turbo": SecondRates(by_resolution={"720p": 0.0839, "1080p": 0.1049}),
+        }.items()
+        for operation in ("text", "image")
+    },
 }
 
-# Output frame sizes by (resolution, aspect ratio). Only the 16:9 row is
-# confirmed (it reproduces the published per-second rates); the others are the
-# usual equal-area buckets and are UNVERIFIED — confirm with ffprobe on real
-# outputs in the live smoke before relying on the exact figure.
+# Output frame sizes by (resolution, aspect ratio), for `prepare_reference_image`.
+# The 16:9 row is confirmed; the others are the usual equal-area buckets.
 DIMENSIONS: dict[tuple[str, str], tuple[int, int]] = {
     ("480p", "16:9"): (854, 480),
     ("480p", "4:3"): (736, 544),
@@ -83,118 +86,77 @@ DIMENSIONS: dict[tuple[str, str], tuple[int, int]] = {
     ("1080p", "9:16"): (1080, 1920),
 }
 
-_DEFAULT_RESOLUTION = "720p"
-_DEFAULT_ASPECT = "16:9"
-_DEFAULT_DURATION = 5
-_FPS_FACTOR = 24
+_PER_SECOND = re.compile(r"USD per (?:video second|second of output video)\b", re.IGNORECASE)
+# The three durations a rate is multiplied by: what a text/image job renders,
+# what an extend adds, and (edit) the source clip rounded up.
+_FORMULA = re.compile(
+    r"Total price = selected rate × (?:output duration|requested extension duration|that duration) in seconds",
+    re.IGNORECASE,
+)
+_RESOLUTION_RATE = re.compile(r"\b(\d{3,4}p|\dK): \$(\d+(?:\.\d+)?)", re.IGNORECASE)
+_SOUND_RATE = re.compile(r"\(sound=(on|off)\): \$(\d+(?:\.\d+)?)", re.IGNORECASE)
+_ANY_RATE = re.compile(r"\$\d")
 
 
-def price_env_name(family: str) -> str:
-    """The `SANZARU_HIGGSFIELD_PRICE_<FAMILY>` variable that would price `family`."""
-    return "SANZARU_HIGGSFIELD_PRICE_" + family.upper().replace("-", "_").replace(".", "_")
+def described_rates(description: str | None) -> SecondRates | None:
+    """The per-second rates in an estimate's prose, or None when it is not the known form.
 
-
-def _env_override(family: str) -> TokenPricing | None:
-    """Read `SANZARU_HIGGSFIELD_PRICE_<FAMILY>`; a malformed value warns and falls back.
-
-    Someone who set the variable wanted it to take effect, so a value that
-    cannot be used is reported rather than silently billed at the table rate.
+    Every dollar figure in the text has to be accounted for: one that is not
+    (a surcharge, a minimum, a tier worded differently) means the text says
+    something this does not understand.
     """
-    key = price_env_name(family)
-    raw = os.getenv(key)
-    if not raw:
+    if not description or not _PER_SECOND.search(description) or not _FORMULA.search(description):
         return None
-    parts = [p.strip() for p in raw.split(",")]
-    try:
-        if len(parts) not in (1, 2):
-            raise ValueError(f"expected 1 or 2 comma-separated values, got {len(parts)}")
-        values = [float(p) for p in parts]
-        if any(v < 0 or not math.isfinite(v) for v in values):
-            raise ValueError("values must be finite and non-negative")
-    except ValueError as exc:
-        logger.warning(
-            "%s=%r is not usable (%s) - falling back to table prices for %r. "
-            "Expected USD per 1k video tokens: <480p/720p>[,<1080p>]",
-            key,
-            raw,
-            exc,
-            family,
-        )
+    by_resolution = {label.lower(): float(usd) for label, usd in _RESOLUTION_RATE.findall(description)}
+    by_sound = {label.lower(): float(usd) for label, usd in _SOUND_RATE.findall(description)}
+    if bool(by_resolution) == bool(by_sound):  # neither, or a mix whose combination is not stated
         return None
-    standard = values[0]
-    high = values[1] if len(values) == 2 else values[0]
-    # The override replaces the token rate only; the video-input discount is a
-    # property of the model, not of the price list, so it carries over.
-    base = PRICES.get(family)
-    return TokenPricing(
-        usd_per_1k_tokens={"480p": standard, "720p": standard, "1080p": high},
-        video_input_factor=base.video_input_factor if base else 1.0,
-    )
+    if len(_ANY_RATE.findall(description)) != len(by_resolution) + len(by_sound):
+        return None
+    if min([*by_resolution.values(), *by_sound.values()]) <= 0:
+        return None
+    return SecondRates(by_resolution=by_resolution, by_sound=by_sound)
 
 
-def prices_for(family: str) -> TokenPricing | None:
-    """Token prices for a model family, or None when nothing prices it locally."""
-    return _env_override(family) or PRICES.get(family)
+def _whole_number(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
 
 
-def frame_size(resolution: str, aspect_ratio: str | None) -> tuple[int, int] | None:
-    """Output dimensions; with no aspect ratio (framing follows an image), the largest in the tier."""
-    if aspect_ratio is not None:
-        return DIMENSIONS.get((resolution, aspect_ratio))
-    sizes = [size for (res, _), size in DIMENSIONS.items() if res == resolution]
-    return max(sizes, key=lambda wh: wh[0] * wh[1]) if sizes else None
-
-
-def _as_int(value: object, default: int) -> int:
-    return value if isinstance(value, int) and not isinstance(value, bool) else default
-
-
-def _as_str(value: object, default: str) -> str:
-    return value if isinstance(value, str) else default
-
-
-def local_estimate(
-    family: str,
+def billed_seconds(
     operation: str,
     arguments: Mapping[str, object],
+    *,
+    default_duration: int | None = None,
     input_video_seconds: float | None = None,
 ) -> float | None:
-    """USD for a job priced from the local table, or None when it cannot be priced.
+    """Seconds the rate is multiplied by, or None when they cannot be known.
 
-    text: the requested duration. image: the duration at the largest frame in
-    the tier (framing follows the image, so this is an upper bound — the right
-    direction for a cap). extend: source + added duration. edit: the output is
-    as long as the source, so the source is billed twice. An edit or extend
-    whose source duration is unknown is unpriceable (None), never guessed.
+    An edit bills its source's length, rounded up; an extend bills only the
+    seconds it adds. An explicit multi-shot job bills the sum of its shots.
     """
-    pricing = prices_for(family)
-    if pricing is None:
-        return None
-    resolution = _as_str(arguments.get("resolution"), _DEFAULT_RESOLUTION)
-    rate = pricing.usd_per_1k_tokens.get(resolution)
-    if rate is None:
-        return None
-    duration = _as_int(arguments.get("duration"), _DEFAULT_DURATION)
-    if operation == "text":
-        size = frame_size(resolution, _as_str(arguments.get("aspect_ratio"), _DEFAULT_ASPECT))
-        seconds = float(duration)
-    elif operation == "image":
-        size = frame_size(resolution, None)
-        seconds = float(duration)
-    elif operation in ("edit", "extend"):
+    if operation == "edit":
         if input_video_seconds is None or input_video_seconds <= 0:
             return None
-        size = frame_size(resolution, None)
-        generated = input_video_seconds if operation == "edit" else float(duration)
-        seconds = input_video_seconds + generated
-        rate *= pricing.video_input_factor
-    else:
-        return None
-    if size is None:
-        return None
-    width, height = size
-    tokens = math.ceil(width * height * seconds * _FPS_FACTOR / 1024)
-    return tokens / 1000 * rate
+        return float(math.ceil(input_video_seconds))
+    duration = _whole_number(arguments.get("duration", default_duration))
+    shots = arguments.get("multi_prompt")
+    if shots:
+        if not isinstance(shots, list):
+            return None
+        lengths = [_whole_number(shot.get("duration")) if isinstance(shot, Mapping) else None for shot in shots]
+        known = [length for length in lengths if length is not None]
+        if len(known) != len(lengths):
+            return None
+        return float(max(sum(known), duration or 0))
+    return float(duration) if duration is not None else None
+
+
+def rate_for(rates: SecondRates, arguments: Mapping[str, object], default_resolution: str | None = None) -> float:
+    """The rate this request selects; the dearest one when it does not say."""
+    if rates.by_sound:
+        return rates.by_sound.get(str(arguments.get("sound")), max(rates.by_sound.values()))
+    wanted = str(arguments.get("resolution") or default_resolution).lower()
+    return rates.by_resolution.get(wanted, max(rates.by_resolution.values()))
 
 
 class VideoCost(TypedDict):
@@ -202,7 +164,9 @@ class VideoCost(TypedDict):
 
     usd: float | None
     credits: float | None
-    basis: Literal["api", "local_table", "unpriced", "unavailable"]
+    basis: Literal["api", "api_rate", "local_table", "unpriced", "unavailable"]
+    """`api`: a figure from the API. `api_rate`: the API's per-second rate times the
+    billed seconds. `local_table`: the same from sanzaru's fallback rates."""
     usd_after_discount: float | None
     pricing_description: str | None
     note: str | None
@@ -221,8 +185,16 @@ def _to_float(value: object) -> float | None:
     return None
 
 
-def resolve_cost(remote: EstimateResponse | None, local: float | None, *, estimate_failed: bool = False) -> VideoCost:
-    """Combine the API's estimate with the local table into one `VideoCost`."""
+def resolve_cost(
+    remote: EstimateResponse | None,
+    *,
+    fallback: SecondRates | None = None,
+    seconds: float | None = None,
+    arguments: Mapping[str, object] | None = None,
+    default_resolution: str | None = None,
+    estimate_failed: bool = False,
+) -> VideoCost:
+    """One `VideoCost` from the API's estimate: its figure, else its rates, else the fallback rates."""
     if remote is not None and remote.get("type") == "estimate":
         discount = remote.get("discount")
         return VideoCost(
@@ -234,14 +206,18 @@ def resolve_cost(remote: EstimateResponse | None, local: float | None, *, estima
             note=None,
         )
     description = remote.get("pricing_description") if remote is not None else None
-    if local is not None:
+    live = described_rates(description)
+    rates = live or fallback
+    if rates is not None and seconds is not None:
+        rate = rate_for(rates, arguments or {}, default_resolution)
+        source = "Higgsfield's published rate" if live else f"sanzaru's fallback rate (captured {PRICES_CAPTURED})"
         return VideoCost(
-            usd=round(local, 4),
+            usd=round(rate * seconds, 4),
             credits=None,
-            basis="local_table",
+            basis="api_rate" if live else "local_table",
             usd_after_discount=None,
             pricing_description=description,
-            note=f"priced from sanzaru's table (captured {PRICES_CAPTURED}); the API gives only a description",
+            note=f"{source}: ${rate:g}/s × {seconds:g} s, before any account discount",
         )
     if estimate_failed:
         return VideoCost(
@@ -258,7 +234,7 @@ def resolve_cost(remote: EstimateResponse | None, local: float | None, *, estima
         basis="unpriced",
         usd_after_discount=None,
         pricing_description=description,
-        note="no numeric price is available for this model",
+        note="the billed duration is unknown" if rates is not None else "no price is available for this model",
     )
 
 
@@ -280,8 +256,8 @@ def enforce_cap(cost: VideoCost, max_cost_usd: float | None, model: str) -> None
     if amount is None:
         raise UnpricedVideoError(
             f"max_cost_usd={max_cost_usd} cannot be enforced for {model}: {cost['note'] or 'no price available'}. "
-            "Neither the API nor the local table could price it (for Seedance edit/extend the local price "
-            "needs the source clip's duration). Drop the cap, or choose a model the API prices. Nothing was submitted.",
+            "Pass an explicit duration if you left it out (an edit is priced from its source clip's length), "
+            "drop the cap, or choose another model. Nothing was submitted.",
             estimate_usd=None,
             limit_usd=max_cost_usd,
             basis=cost["basis"],

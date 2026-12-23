@@ -15,8 +15,8 @@ which arguments, how to wait. For prompt craft (what to say to a video or image 
 |----------|------|---------|-------------|
 | **Jobs** | `wait_for` | **blocking** | Wait for any mix of `hf_*`/`resp_*` ids in ONE call; `download=true` saves them too. Use this instead of polling `get_*_status` |
 | **Video** | `create_video` | async | Text- or image-to-video on Higgsfield (default Seedance 2.5; returns an `hf_*` id and the estimated `cost` — then `wait_for` it) |
-| | `edit_video` | async | Re-render an existing clip (Seedance 2.5); the source is billed too |
-| | `extend_video` | async | Continue an existing clip by N seconds; the source is billed too |
+| | `edit_video` | async | Re-render an existing clip (Seedance 2.5); bills the source's length |
+| | `extend_video` | async | Continue an existing clip by N seconds; bills the added seconds |
 | | `get_video_status` | one-off | Single status check; prefer `wait_for` for waiting |
 | | `download_video` | sync | Save a completed job's output (usually done by `wait_for(download=true)`) |
 | | `cancel_video` | sync | Cancel a job that is still queued (refunded) |
@@ -103,14 +103,14 @@ Use `get_*_status` only for a one-off check when you are not going to wait.
   (`"vendor/model/operation"`) with model-specific arguments in `extra`.
 - `duration` is an **integer** number of seconds within the model's range.
 - **Every job is priced before submit** and returns `cost`. Pass `max_cost_usd` for anything
-  beyond a few dollars (Seedance 720p is ~$0.46/s — 10 s ≈ $4.60), and `dry_run=true` to see the
+  beyond a few dollars (Seedance 720p is ~$0.26/s — 10 s ≈ $2.65), and `dry_run=true` to see the
   price without submitting. A refused job uploads and charges nothing.
 - With `reference_image`, the prompt describes **motion only** (see `prompt-guidance`), and
   `aspect_ratio` is refused — framing follows the image, so crop it with
   `prepare_reference_image(aspect_ratio="9:16")` first.
 - An `hf_*` id works as `reference_image` / `source_video`: chain an extend onto a finished render
   without downloading anything.
-- `edit_video` / `extend_video` bill the source clip as well as the output.
+- `edit_video` bills the source clip's length, `extend_video` only the seconds it adds.
 - Four jobs may be in flight per Higgsfield account (the Higgsfield app counts too); past that,
   submits are refused with nothing charged — `wait_for` a running job, then resubmit.
 - The Higgsfield **API** is prepaid and billed separately from a Higgsfield app subscription.
@@ -194,7 +194,7 @@ URI when someone asks how to reuse a file in a future conversation.
 1. **Polling by hand** — `create_video` and `create_image` are async; call `wait_for(ids, download=True)` once instead of looping over `get_*_status`, and don't `download_*` before the job is done
 2. **Using `create_image` when `generate_image` is simpler** — a single image needs no async job
 3. **Passing `aspect_ratio` with a reference image** — framing follows the image; crop it with `prepare_reference_image(aspect_ratio=...)`
-4. **Submitting an expensive render without a cap** — set `max_cost_usd` (or `dry_run=true` first); Seedance bills per second and edit/extend bill the source too
+4. **Submitting an expensive render without a cap** — set `max_cost_usd` (or `dry_run=true` first); Seedance bills per second, and an edit bills its source's full length
 5. **Transparent output on gpt-image-2** — it raises; the 2.6 defaults (and 2.5) support it
 6. **Regex in `list_audio_files`** — `pattern` is substring or glob; regex syntax is refused with an error naming the syntax
 7. **Recording a simulated podcast without a dry run** — it is the most expensive thing sanzaru does

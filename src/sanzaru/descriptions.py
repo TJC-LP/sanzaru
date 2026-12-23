@@ -24,7 +24,7 @@ Images: `generate_image` for one image (synchronous). `create_image` starts a ba
 job, for several images or refinement chains (previous_response_id); collect ids with one
 `wait_for` call. Video (Higgsfield; default Seedance 2.5): `create_video`, `edit_video` or
 `extend_video`, then `wait_for([id], download=true)`. Jobs are priced before submit; set
-`max_cost_usd`, and `dry_run` prices for free. Edit/extend bill the source clip too. With a
+`max_cost_usd`, and `dry_run` prices for free. An edit bills the source clip's length. With a
 reference image, prompt only the motion. Never loop on get_*_status.
 
 Check output with `inspect_image` / `inspect_video_frame`; present it with `view_media`."""
@@ -47,10 +47,10 @@ waits server-side and saves the finished file. Never loop on get_video_status.
 
 **Models** (model=; default "seedance-2.5"):
 - seedance-2.5: best quality, 4-30 s, 480p|720p, native audio, 6 aspect ratios; also
-  powers edit_video / extend_video. ~$0.46 per second at 720p, ~$0.21/s at 480p.
+  powers edit_video / extend_video. ~$0.26 per second at 720p, ~$0.12/s at 480p.
 - kling-3.0-std | kling-3.0-pro | kling-3.0-4k: 3-15 s, 16:9|9:16|1:1, native audio,
-  start + end frame. ~$0.35 / $0.46 / $1.16 for 5 s. Resolution is set by the tier.
-- kling-3.0-turbo: fastest, ~$0.31 for 5 s; no end frame or audio switch.
+  start + end frame. ~$0.54 / $0.72 / $1.58 for 5 s (std/pro: a third less with audio off). Resolution is set by the tier.
+- kling-3.0-turbo: fastest, ~$0.42-0.52 for 5 s; no end frame or audio switch.
 - Any other Higgsfield catalog model by its full id ("vendor/model/operation"); common
   arguments are mapped best-effort and extra= carries model-specific ones.
 
@@ -86,9 +86,8 @@ EDIT_VIDEO = """Re-render an existing video per a prompt (Seedance 2.5): restyle
 scene or a subject, while keeping its motion, length and framing. Returns an hf_… id;
 then wait_for([id], download=true).
 
-**The source is billed as well as the output**, so an edit costs about twice the
-source's length at Seedance's video-input rate (~$0.28 per billed second at 720p —
-a 5 s clip ≈ $2.77). Pass max_cost_usd, or dry_run=true to see the price first.
+**Billed for the source's length** (rounded up to a whole second) at Seedance's
+video-input rate: ~$0.33/s at 720p, ~$0.14/s at 480p, so a 5 s clip ≈ $1.63. Pass max_cost_usd, or dry_run=true to see the price first.
 
 Parameters:
 - prompt: The change to make (required)
@@ -104,8 +103,8 @@ Parameters:
 EXTEND_VIDEO = """Continue an existing video by `duration` seconds (Seedance 2.5). Returns an hf_…
 id; then wait_for([id], download=true).
 
-**The source is billed as well as the new footage** (~$0.28 per billed second at
-720p at the video-input rate): extending a 5 s clip by 5 s bills 10 s ≈ $2.77.
+**Only the added seconds are billed**, at Seedance's video-input rate: ~$0.33/s at
+720p, ~$0.14/s at 480p, so adding 5 s ≈ $1.63.
 Pass max_cost_usd, or dry_run=true to see the price first.
 
 Parameters:
