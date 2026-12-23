@@ -13,7 +13,7 @@ from sanzaru.exceptions import TTSAPIError
 from sanzaru.storage.factory import set_storage_backend
 from sanzaru.storage.local import LocalStorageBackend
 from sanzaru.tools import podcast
-from sanzaru.tools.simulate_podcast import SimulatedPodcastResult, summarize_result
+from sanzaru.tools.simulate_podcast import SimulatedPodcastResult, SimulationBrief, summarize_result
 
 pytestmark = pytest.mark.unit
 
@@ -86,8 +86,35 @@ async def test_a_provider_refusal_is_one_readable_error(audio_dir, mocker):
     with pytest.raises(TTSAPIError, match="voice xyz was not found") as caught:
         await podcast.generate_podcast(SCRIPT)
     assert "No episode was saved" in str(caught.value)
-    assert "1 of its speech requests had already finished and may be billed" in str(caught.value)
+    assert "1 of 2 parts had finished" in str(caught.value)
     assert not list(audio_dir.iterdir())
+
+
+async def test_a_failed_rerender_keeps_the_first_take_and_the_episode(audio_dir, mocker):
+    calls = []
+
+    async def speech(provider, request, *, limiter=None):
+        calls.append(request.text)
+        if calls.count(request.text) > 1:
+            raise TTSAPIError("rate limited")
+        return base.SpeechResult(b"mp3", base.SpeechUsage("openai", request.model))
+
+    async def heard(audio, name, *args, **kwargs):
+        return "First line."  # so the second segment is never found
+
+    mocker.patch.object(podcast, "synthesize_speech", speech)
+    mocker.patch.object(podcast, "transcribe_bytes", heard)
+    mocker.patch.object(podcast, "_stitch_audio", return_value=b"episode")
+    result = await podcast.generate_podcast(SCRIPT, verify=True)
+    assert (audio_dir / result.output_file).read_bytes() == b"episode"
+    assert result.verified is False and result.verify_retries == 0
+    (warning,) = result.warnings
+    assert warning.startswith("segment 2 (Ana): ") and "rate limited" in warning and "first take was kept" in warning
+
+
+async def test_a_finished_runs_text_can_be_fetched_without_recording(audio_dir):
+    """The recovery the tool description teaches must stay a valid brief."""
+    assert SimulationBrief(run_id="abcd1234", resume=True, qc=False).resume
 
 
 def test_elevenlabs_errors_carry_the_providers_sentence_not_its_headers():

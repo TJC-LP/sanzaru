@@ -1382,10 +1382,9 @@ async def generate_podcast(
             # Only provider failures: anything else keeps its type, which the CLI classifies by.
             if not all(isinstance(leaf, TTSAPIError) for leaf in leaf_errors(group)):
                 raise
-            billed = f"{finished_units} of its speech requests had already finished and may be billed"
             raise TTSAPIError(
-                f"Podcast not rendered: {describe_failure(group).rstrip('.')}. No episode was saved; "
-                f"{billed if finished_units else 'none of its speech requests had finished'}."
+                f"Podcast not rendered: {describe_failure(group).rstrip('.')}. No episode was saved. "
+                f"{finished_units} of {len(targets)} parts had finished; any speech already rendered is billed."
             ) from group
         # Read by index, not completion order — the limiter only delays task entry.
         return [c.result() for c in captures]
@@ -1502,13 +1501,31 @@ async def generate_podcast(
         if failed_units:
             flagged = [f"{v.index + 1} ({v.reason})" for i in failed_units for v in verdicts_by_unit[i] if not v.ok]
             logger.warning("Verification flagged segment(s) %s - re-rendering once", ", ".join(flagged))
-            rerendered = await _render_units([units[i] for i in failed_units])
-            for unit_index, audio in zip(failed_units, rerendered, strict=True):
+
+            async def _rerender(unit_index: int) -> bytes | None:
+                # The first take is paid for and the episode can ship with it, flagged. A
+                # provider error here must not discard every other segment as well.
+                try:
+                    return await _gen_unit(units[unit_index])
+                except Exception as exc:  # noqa: BLE001 - reported on the result, see above
+                    if not all(isinstance(leaf, TTSAPIError) for leaf in leaf_errors(exc)):
+                        raise
+                    reason = describe_failure(exc)
+                    logger.warning("Re-render failed, keeping the first take: %s", reason)
+                    for i in units[unit_index].indices:
+                        note = f"verification flagged this and the re-render failed ({reason}); the first take was kept"
+                        speech_warnings[i] = (*speech_warnings.get(i, ()), note)
+                    return None
+
+            async with anyio.create_task_group() as retry_tg:
+                retries = [(i, ResultCapture.start_soon(retry_tg, _rerender, i)) for i in failed_units]
+            rerendered = {i: audio for i, capture in retries if (audio := capture.result()) is not None}
+            for unit_index, audio in rerendered.items():
                 segment_bytes_list[unit_index] = audio
                 retried_count += len(units[unit_index].indices)
 
             # Re-judge only what was re-rendered; a passing unit is untouched.
-            for unit_index, verdicts in (await _verify_units(failed_units)).items():
+            for unit_index, verdicts in (await _verify_units(list(rerendered))).items():
                 verdicts_by_unit[unit_index] = [v.model_copy(update={"retried": True}) for v in verdicts]
 
     logger.info("Stitching podcast audio...")

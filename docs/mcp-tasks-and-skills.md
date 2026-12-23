@@ -90,7 +90,9 @@ passed to a tool that wants a job id is refused with an explanation (`utils.refu
 
 `simulate_podcast` returns a summary, as a task or inline: quality findings first, with the
 transcript and rundown written beside the episode (`<episode>.transcript.md`,
-`<episode>.rundown.json`). `details: true` returns both inline. The CLI is unchanged.
+`<episode>.rundown.json`). `details: true` returns both inline, and works on a finished
+run too: `{"run_id": …, "resume": true, "qc": false}` rebuilds it from checkpoints without recording.
+The CLI is unchanged.
 
 ### Records
 

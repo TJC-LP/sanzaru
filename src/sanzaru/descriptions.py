@@ -1236,6 +1236,8 @@ worth a listen; `qc_retry: true` re-records just those.
 **Result.** `qc` comes first, with the flagged acts and a `next_step` for re-recording them. The
 transcript and rundown are written to `transcript_file` and `rundown_file` in the audio
 directory; pass `details: true` (beside `brief`, not inside it) to get both inline instead.
+No tool reads those files, so when you need the text of a finished run, ask for it again without
+recording anything: brief {"run_id": ..., "resume": true, "qc": false} with `details: true`.
 
 **Validation.** The brief is schema-checked before anything runs, so a bad episode fails in
 milliseconds rather than mid-recording. Rejected outright: duplicate act or host ids (they would
