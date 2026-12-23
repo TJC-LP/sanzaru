@@ -70,15 +70,16 @@ Call it with `verify: true`.
 
 4. **Call generate_podcast** — pass the script. Generation takes time proportional to
    total word count. Expect ~30–90 seconds for a 5–10 minute podcast, longer with `verify`.
-   On a client with MCP tasks this call may come back as a task: keep working, and the
-   finished result arrives when the episode is rendered. Do not re-submit it.
+   On a client with MCP tasks this call comes back as a task: keep working, and the finished
+   result arrives when the episode is rendered. Do not re-submit it. When it lands, go to step 5
+   without being asked. A script that cannot be rendered is refused in the call itself.
 
 5. **Deliver the file**:
-   - Always: the output_file is written to the audio directory — tell the user the filename.
-   - Desktop: call `view_media(media_type="audio", filename=<output_file>)` to open the
-     player, then tell the user the filename as backup.
-   - Mobile / unknown: just report the filename and instruct the user to find it in their
-     configured audio directory. Do NOT attempt view_media on mobile.
+   - Read `verified`, `segment_verdicts` and `warnings` first, and pass on anything they flag.
+   - Call `view_media(media_type="audio", filename=<output_file>)` to open the player, and give
+     the filename as well.
+   - Give only the filename when the user has said they are on a phone, or `view_media` is not
+     available or fails. You cannot detect a phone yourself, so do not guess at one.
 
 6. **Optional: share the transcript** — the result includes a full formatted transcript.
    Offer to share or save it as show notes.

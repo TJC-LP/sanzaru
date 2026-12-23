@@ -1,6 +1,6 @@
 [project]
 name = "sanzaru"
-version = "0.18.1"
+version = "0.19.0"
 description = "Unified MCP server for multimodal media: Higgsfield video (Seedance, Kling), OpenAI images, speech and transcription, ElevenLabs podcasts"
 readme = "README.md"
 requires-python = ">=3.11"

@@ -1,6 +1,6 @@
 ---
 name: sanzaru-mcp
-description: Use sanzaru's MCP tools (create_video, edit_video, extend_video, create_image, generate_image, wait_for, create_audio, generate_podcast, simulate_podcast, view_media …) correctly — which tool for which job, how to wait for async ids in one call instead of polling, model choices, and the mistakes that waste renders. Load when the sanzaru MCP server is connected and you are about to call its tools. For shell/agent-CLI use load sanzaru-cli instead; for how to *write* video and image prompts load prompt-guidance.
+description: Use sanzaru's MCP tools (create_video, edit_video, extend_video, create_image, generate_image, wait_for, create_audio, generate_podcast, simulate_podcast, view_media …) correctly — which tool for which job, how slow jobs run as tasks (and what to do without them), model choices, and the mistakes that waste renders. Load when the sanzaru MCP server is connected and you are about to call its tools. For shell/agent-CLI use load sanzaru-cli instead; for how to *write* video and image prompts load prompt-guidance.
 ---
 
 # Sanzaru MCP tools
@@ -13,7 +13,7 @@ which arguments, how to wait. For prompt craft (what to say to a video or image 
 
 | Category | Tool | Pattern | Description |
 |----------|------|---------|-------------|
-| **Jobs** | `wait_for` | **blocking** | Wait for any mix of `hf_*`/`resp_*` ids in ONE call; `download=true` saves them too. Use this instead of polling `get_*_status` |
+| **Jobs** | `wait_for` | **blocking** | Without tasks: wait for any mix of `hf_*`/`resp_*` ids in ONE call; `download=true` saves them too. Use this instead of polling `get_*_status` |
 | **Video** | `create_video` | async | Text- or image-to-video on Higgsfield (default Seedance 2.5; returns an `hf_*` id and the estimated `cost` — then `wait_for` it) |
 | | `edit_video` | async | Re-render an existing clip (Seedance 2.5); bills the source's length |
 | | `extend_video` | async | Continue an existing clip by N seconds; bills the added seconds |
@@ -44,32 +44,50 @@ which arguments, how to wait. For prompt craft (what to say to a video or image 
 |------|------|
 | One image from a prompt | `generate_image` — synchronous, nothing to wait for |
 | Edit or compose existing images | `edit_image` — synchronous; defaults to `gpt-image-2.6-sunburst` (editing precision) |
-| Several images in parallel, or a refinement chain | `create_image` → `wait_for` |
+| Several images in parallel, or a refinement chain | `create_image` (as tasks, or `create_image` → `wait_for`) |
 
 `generate_image`/`create_image` default to `gpt-image-2.6-flare`. Both 2.6 variants accept
 `background="transparent"` (png/webp) and `quality` up to `"xhigh"`/`"max"`; gpt-image-2 refuses
 those before any request, and shuts down 2027-02-10. `input_fidelity` has no effect on any current model
 (inputs are always high fidelity).
 
-## MCP tasks: when the client waits for you
+## Slow jobs: tasks first
 
-When the server runs with `SANZARU_TASKS=1` and your client supports MCP tasks (Claude and
-Claude Code do), slow calls come back as a **task** instead of a result. The client holds the
-task, keeps you working, and hands you the finished result when it is done. That covers the
-provider jobs (`create_video`, `edit_video`, `extend_video`, `create_image`) and the podcast
-tools (`generate_podcast`, `simulate_podcast`). Every other tool, `generate_image` and speech
-included, returns its result in the call as usual.
+Video, `create_image` and podcasts take from seconds to several minutes. If your client supports
+MCP tasks (Claude and Claude Code do) and the server has them on, those calls come back as a
+**task**: the client follows it, you keep working, and the finished result arrives by itself.
 
-- **Do nothing to wait.** No `wait_for`, no `get_*_status`. Do other work, or tell the user it
-  is running. A video task's final result includes `file`, the downloaded filename, so the
-  render is already saved and there is no `download_video` step.
-- **Do not re-submit** a call because it became a task. That buys a second render.
-- **Cancelling** goes through the client (in Claude Code, `/tasks`). A queued video is refunded;
-  one already rendering usually finishes anyway.
-- A dry run, invalid arguments, a refused submit (over `max_cost_usd`), or any client without tasks gets the
-  ordinary result, and everything below applies unchanged.
+- **Do nothing to wait.** No `wait_for`, no `get_*_status`, no `download_*`: the file is already
+  saved when the result lands. Say what is running, then carry on.
+- **Never re-submit** a call because it became a task. That buys a second render.
+- **When a result lands, present it.** Look at it first (`inspect_image`, `inspect_video_frame`; for a
+  podcast read `verified`, `qc` and `warnings`), then open it with
+  `view_media(media_type=..., filename=<file>)`, using `media_type` and `file` from the result.
+  Do that before telling the user it is done.
+- **Every result starts the same way:** `file`, `media_type`, `job_id` (video and images), `title` (the
+  prompt or title you gave) and `cost_usd` where it is known. A failure names its title too.
+- **Name parallel images.** Give each `create_image` a `filename`, or they are saved as `resp_<id>.png`.
+- **Cancel from the client** (in Claude Code, `/tasks`). A video that is still queued is cancelled and
+  refunded; one already rendering finishes and is billed. A cancelled podcast stops, but speech already
+  rendered is billed.
+- **Ordinary results still happen:** a dry run, a script or arguments that cannot work, and a submit over
+  `max_cost_usd` answer in the call itself.
+- **Collect within a week.** Task results and Higgsfield's own copies last about 7 days, and a video is
+  saved only when the client next checks its task.
 
-## Waiting on jobs — one call, not a loop
+### Three kinds of id
+
+| Id | Looks like | Use it for |
+|---|---|---|
+| Client's task id | short, set by the client | the client's own task list and cancel |
+| Server's task id | `tkv_…`, `tkr_…`, `tka_…` | nothing: no tool takes it |
+| Job id | `hf_…` (video), `resp_…` (image) | `source_video`, `previous_response_id`, `wait_for`, `get_*_status`, `cancel_video` |
+
+The job id is `job_id` in the finished result, and in the task's status message while it runs.
+
+## Without tasks: one `wait_for` call, not a loop
+
+For a client without tasks, or a job id left over from earlier. If the call gave you a task, skip this.
 
 `create_video`, `edit_video`, `extend_video` and `create_image` return an id immediately. Do **not** call
 `get_video_status` / `get_image_status` in a loop. Hand the ids to `wait_for`, which blocks
@@ -111,8 +129,11 @@ Use `get_*_status` only for a one-off check when you are not going to wait.
 - An `hf_*` id works as `reference_image` / `source_video`: chain an extend onto a finished render
   without downloading anything.
 - `edit_video` bills the source clip's length, `extend_video` only the seconds it adds.
-- Four jobs may be in flight per Higgsfield account (the Higgsfield app counts too); past that,
-  submits are refused with nothing charged — `wait_for` a running job, then resubmit.
+- An extend returns **only the added seconds**, not the source plus the extension. Joining the two is a
+  separate edit that sanzaru does not do.
+- Extending costs more per second than creating (Seedance at 480p: ~$0.14 against ~$0.12).
+- Higgsfield may refuse a submit when the account has too many jobs in flight (its app counts too).
+  Nothing is charged: let one finish, then resubmit. Accepted jobs past what it runs at once sit `queued`.
 - The Higgsfield **API** is prepaid and billed separately from a Higgsfield app subscription.
 
 ## Podcasts
@@ -138,8 +159,9 @@ Use `get_*_status` only for a one-off check when you are not going to wait.
   | Matilda | `XrExE9yKIg1WjnnlVkGX` | professional |
 - `simulate_podcast` is **experimental**: realtime agents improvise an unscripted conversation.
   Use it only when the user explicitly asks for an unscripted/simulated conversation (or names
-  the tool). Always `dry_run: true` first (plans, projects
-  cost, spends nothing), then set `max_cost_usd`. gpt-realtime bills tokens; `gpt-live-1.1` bills
+  the tool). Always `dry_run: true` first (plans and projects
+  cost, records nothing), then pass the `rundown` it returned to the real call with `max_cost_usd` comfortably
+  above the projection (one measured run came in 27% over). Sending the premise again plans a different episode. gpt-realtime bills tokens; `gpt-live-1.1` bills
   $0.05 per host-minute and runs in **duplex** mode by default (hosts hear each other live). Every
   act is checkpointed; the result carries a `resume_command` if the run stops early.
 
@@ -191,7 +213,7 @@ URI when someone asks how to reuse a file in a future conversation.
 
 ## Common Pitfalls
 
-1. **Polling by hand** — `create_video` and `create_image` are async; call `wait_for(ids, download=True)` once instead of looping over `get_*_status`, and don't `download_*` before the job is done
+1. **Waiting by hand** — a task needs no waiting at all; without tasks, call `wait_for(ids, download=True)` once. Never loop over `get_*_status`
 2. **Using `create_image` when `generate_image` is simpler** — a single image needs no async job
 3. **Passing `aspect_ratio` with a reference image** — framing follows the image; crop it with `prepare_reference_image(aspect_ratio=...)`
 4. **Submitting an expensive render without a cap** — set `max_cost_usd` (or `dry_run=true` first); Seedance bills per second, and an edit bills its source's full length

@@ -104,6 +104,8 @@ class TaskRecord(BaseModel):
     updated_at: float = Field(default_factory=time.time)
     ttl_ms: int = DEFAULT_TTL_MS
     poll_interval_ms: int = 5000
+    #: The call's prompt or title, clipped: tells one task in a batch from the next.
+    label: str | None = None
     #: Provider job id (`hf_<uuid>` / `resp_...`) for provider-backed tasks.
     job_id: str | None = None
     #: The tool's structured result at submission; the completed result builds on it.

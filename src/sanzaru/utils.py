@@ -30,6 +30,24 @@ from pathlib import PurePosixPath
 _RESOURCE_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,128}")
 
 
+#: The ids `mcp_tasks.store.new_task_id` mints: a path-type letter, then 32 url-safe characters.
+_TASK_ID_PATTERN = re.compile(r"tk[vra]_[A-Za-z0-9_-]{32}")
+
+
+def refuse_task_id(value: object, param: str) -> None:
+    """Say so when an MCP task id is passed where a provider job id belongs.
+
+    A client shows both, and they are easy to mix up. The value is not echoed:
+    a task id is a bearer token.
+    """
+    if isinstance(value, str) and _TASK_ID_PATTERN.fullmatch(value):
+        raise ValueError(
+            f"{param} is an MCP task id, not a job id. The client follows a task and delivers its result by itself "
+            "(cancel it from the client too). For this tool, pass the provider's job id: hf_... for video, resp_... "
+            "for images. It is `job_id` in the task's result, and in its status message while it runs."
+        )
+
+
 def validate_resource_id(value: str, param: str) -> str:
     """Check a provider resource id before it is interpolated into a request path.
 
@@ -47,6 +65,7 @@ def validate_resource_id(value: str, param: str) -> str:
         ValueError: If the id is empty, over 128 characters, or contains
             anything outside letters, digits, "_" and "-"
     """
+    refuse_task_id(value, param)
     # isinstance too: these ids arrive as JSON from an MCP client, so a non-str
     # would otherwise reach re as a TypeError (exit 1) instead of usage (exit 2).
     if not isinstance(value, str) or not _RESOURCE_ID_PATTERN.fullmatch(value):

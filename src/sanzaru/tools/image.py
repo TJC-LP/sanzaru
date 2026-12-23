@@ -30,7 +30,41 @@ from ..storage import get_storage
 from ..types import ImageDownloadResult, ImageResponse
 from ..utils import generate_filename, validate_resource_id
 
+#: Where `create_image` keeps the caller's filename: on OpenAI's response object, so whoever
+#: downloads the image later (`wait_for`, a task, another replica) finds it without server state.
+_FILENAME_METADATA_KEY = "sanzaru_filename"
+_FILENAME_MAX_LEN = 200
+_EXTENSIONS_BY_FORMAT: dict[str, tuple[str, ...]] = {"png": ("png",), "jpeg": ("jpg", "jpeg"), "webp": ("webp",)}
+
 # ==================== HELPER FUNCTIONS ====================
+
+
+def _check_image_filename(filename: str, output_format: str | None = None) -> str:
+    """Refuse a name that is not a bare image filename, or whose extension misstates the format."""
+    if "/" in filename or "\\" in filename or len(filename) > _FILENAME_MAX_LEN:
+        raise ValueError(f"filename {filename!r:.80} must be a bare filename (max {_FILENAME_MAX_LEN} characters)")
+    if output_format is None:
+        allowed = tuple(ext for extensions in _EXTENSIONS_BY_FORMAT.values() for ext in extensions)
+    else:
+        allowed = _EXTENSIONS_BY_FORMAT.get(output_format, (output_format,))
+    stem, _, extension = filename.rpartition(".")
+    if not stem.strip(". ") or extension.lower() not in allowed:
+        wanted = " or ".join(f".{ext}" for ext in allowed)
+        hint = f" (tool_config output_format is {output_format!r})" if output_format else ""
+        raise ValueError(f"filename {filename!r} must end in {wanted}{hint}")
+    return filename
+
+
+def _requested_filename(metadata: object) -> str | None:
+    """The name `create_image` was given for this response, if it was given a usable one."""
+    name = metadata.get(_FILENAME_METADATA_KEY) if isinstance(metadata, dict) else None
+    if not isinstance(name, str):
+        return None
+    try:
+        return _check_image_filename(name)
+    except ValueError:
+        logger.warning("Ignoring an unusable filename in the response metadata: %r", name[:80])
+        return None
 
 
 def _encode_image_base64(data: bytes) -> str:
@@ -96,6 +130,7 @@ async def create_image(
     previous_response_id: str | None = None,
     input_images: list[str] | None = None,
     mask_filename: str | None = None,
+    filename: str | None = None,
 ) -> ImageResponse:
     """Create a new image generation job using Responses API.
 
@@ -108,6 +143,8 @@ async def create_image(
         previous_response_id: Optional ID to refine previous generation
         input_images: Optional list of reference image filenames from IMAGE_PATH
         mask_filename: Optional PNG mask with alpha channel for inpainting
+        filename: Optional name to save the finished image under. Every later download uses it
+            unless given another. Its extension must match the output format (png by default).
 
     Returns:
         ImageResponse with response ID, status, and creation timestamp
@@ -166,6 +203,11 @@ async def create_image(
     if "input_fidelity" in config and not honors_input_fidelity(image_model):
         logger.debug("Ignoring input_fidelity=%s for %s (always high)", config["input_fidelity"], image_model)
         del config["input_fidelity"]
+
+    if filename is not None:
+        # Before the job is billed, and in the shape the download will need.
+        _check_image_filename(filename, str(config.get("output_format") or "png"))
+        await storage.check_writable("reference", filename)
 
     # Handle mask upload if provided
     if mask_filename:
@@ -233,6 +275,7 @@ async def create_image(
         tools=[config],
         previous_response_id=prev_resp_param,
         background=True,
+        metadata=omit if filename is None else {_FILENAME_METADATA_KEY: filename},
     )
 
     logger.info(
@@ -242,11 +285,14 @@ async def create_image(
         f" from {previous_response_id}" if previous_response_id else "",
     )
 
-    return {
+    job: ImageResponse = {
         "id": response.id,
         "status": str(response.status) if response.status else "unknown",
         "created_at": response.created_at,
     }
+    if filename is not None:
+        job["filename"] = filename
+    return job
 
 
 async def get_image_status(response_id: str) -> ImageResponse:
@@ -284,7 +330,7 @@ async def download_image(
 
     Args:
         response_id: Response ID from image_create
-        filename: Optional custom filename
+        filename: Optional custom filename. Defaults to the one given to create_image, if any.
 
     Returns:
         ImageDownloadResult with filename, path, dimensions, and format
@@ -329,7 +375,9 @@ async def download_image(
     image_base64 = image_gen_call.result
     image_bytes = await anyio.to_thread.run_sync(base64.b64decode, image_base64)
 
-    # Auto-generate filename if not provided
+    # The name create_image was given, else an auto-generated one
+    if filename is None:
+        filename = _requested_filename(response.metadata)
     if filename is None:
         # Default to png (we don't have direct access to tool config used)
         output_format = "png"

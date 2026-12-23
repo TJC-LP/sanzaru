@@ -3,7 +3,6 @@
 import pytest
 
 from sanzaru.higgsfield.errors import (
-    CONCURRENCY_LIMIT,
     CostCapExceededError,
     HiggsfieldAPIError,
     HiggsfieldConcurrencyError,
@@ -39,7 +38,7 @@ def test_the_concurrency_cap_arrives_as_a_400_and_is_typed():
     err = error_from_response(400, "Maximum number of concurrent requests (4) has been reached")
     assert isinstance(err, HiggsfieldConcurrencyError)
     assert err.kind == "concurrency"
-    assert str(CONCURRENCY_LIMIT) in str(err)
+    assert "(4)" in str(err)  # the limit is Higgsfield's to state: it has changed before
     assert "nothing was charged" in str(err)
 
 

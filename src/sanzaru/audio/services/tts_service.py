@@ -86,4 +86,5 @@ class TTSService:
             model=rendered.usage.model,
             characters=rendered.usage.characters,
             requests=rendered.usage.requests,
+            warnings=list(rendered.warnings),
         )

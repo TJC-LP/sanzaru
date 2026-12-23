@@ -12,6 +12,8 @@
 
 A **stateless**, lightweight **MCP** server **and agent CLI** that wraps **Higgsfield video generation** (Seedance 2.5, Kling 3.0) and **OpenAI's image, transcription, audio and TTS APIs**, plus ElevenLabs for podcasts.
 
+> **0.19.0:** MCP Tasks polish from real use. Every task result starts with the same fields (`file`, `media_type`, `job_id`, `title`, `cost_usd`), failures name the prompt or title they belong to, and a podcast script that cannot be rendered is refused at once. `create_image` takes a `filename`. Speech and podcast results carry `warnings` when no clean reading was found. **Changed:** over MCP, `simulate_podcast` saves its transcript and rundown to files and returns a summary; pass `details: true` for the old inline result.
+>
 > **0.18.1:** OpenAI speech is now checked by listening to it: the model sometimes spoke an introduction of its own that its transcript hid, and such takes are re-rendered. Each OpenAI speech chunk therefore also makes one `gpt-transcribe` call. Video prices are read from Higgsfield's current per-second rates, so `max_cost_usd` works on Kling again and Seedance is no longer over-estimated; `SANZARU_HIGGSFIELD_PRICE_*` is gone.
 >
 > **0.18.0:** the MCP server now serves its own guidance as skills (Skills over MCP), on by default. MCP Tasks are opt-in with `SANZARU_TASKS=1`: on a client that supports them, video, `create_image` and podcast calls return a task instead of blocking. Nothing else changes for existing callers. Installs older than 0.17.0 lose OpenAI speech on 2027-01-06.

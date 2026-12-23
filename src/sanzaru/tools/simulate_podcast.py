@@ -1763,6 +1763,60 @@ async def simulate_podcast(
     )
 
 
+async def summarize_result(result: SimulatedPodcastResult) -> dict[str, object]:
+    """A finished run as a tool result: what to act on first, the long texts in files.
+
+    The transcript and rundown are thousands of tokens that land in the model's context
+    on a turn that only needs to know whether the episode is good. They are written beside
+    the episode instead; `details=true` on the tool returns them inline.
+    """
+    stem = result.output_file.rpartition(".")[0] or result.output_file
+    texts: dict[str, tuple[str, str]] = {"transcript": (f"{stem}.transcript.md", result.transcript)}
+    if result.rundown is not None:
+        texts["rundown"] = (f"{stem}.rundown.json", result.rundown.model_dump_json(indent=2))
+    long_fields: dict[str, object] = {}
+    for key, (name, text) in texts.items():
+        try:
+            await get_storage().write("audio", name, text.encode("utf-8"))
+            long_fields[f"{key}_file"] = name
+        except Exception:  # noqa: BLE001 - the episode is recorded; do not lose the text with it
+            logger.warning("Could not write %s; returning it inline", name, exc_info=True)
+            long_fields[key] = text
+
+    summary: dict[str, object] = {
+        "run_id": result.run_id,
+        "title": result.title,
+        "output_file": result.output_file,
+        "duration_seconds": result.duration_seconds,
+    }
+    if result.qc is not None:
+        flagged = set(result.qc.flagged_acts)
+        summary["qc"] = {
+            "verdict": result.qc.verdict,
+            "summary": result.qc.summary,
+            "flagged_acts": [v.model_dump(mode="json") for v in result.qc.acts if v.act_id in flagged],
+        }
+        if result.qc.retryable_acts:
+            summary["next_step"] = (
+                f"To try {', '.join(result.qc.retryable_acts)} again, call simulate_podcast with brief="
+                f'{{"run_id": "{result.run_id}", "resume": true, "qc_retry": true}}. It checks the acts again, '
+                "re-records those still flagged (billed) and keeps the old takes. The first run's cost counts "
+                "toward its max_cost_usd, so raise that if it is tight."
+            )
+    return {
+        **summary,
+        **long_fields,
+        "cost": result.cost.model_dump(mode="json"),
+        "turn_count": result.turn_count,
+        "hosts": result.hosts,
+        "acts": [act.model_dump(mode="json", exclude={"usage"}) for act in result.acts],
+        "stems": result.stems,
+        "checkpoints": result.checkpoints,
+        "preserved_takes": result.preserved_takes,
+        "resume_command": result.resume_command,
+    }
+
+
 __all__ = [
     "ActCheckpoint",
     "CostReport",
@@ -1774,4 +1828,5 @@ __all__ = [
     "project_run",
     "resolve_rundown",
     "simulate_podcast",
+    "summarize_result",
 ]

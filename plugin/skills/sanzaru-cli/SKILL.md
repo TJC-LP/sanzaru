@@ -24,7 +24,7 @@ sanzaru capabilities   # no API key needed: version, enabled features, command m
 - Exit codes: `0` ok · `1` runtime/API · `2` usage · `3` config (missing key/extra) ·
   `4` **timeout — job still running, resumable** · `5` job failed server-side · `6` partial batch · `130` interrupted.
 - Video error types worth branching on: `over_budget` (exit 2 — over `--max-cost`, nothing submitted or
-  charged), `concurrency_limit` (exit 1 — 4 jobs already in flight; resubmitting is safe, or pass
+  charged), `concurrency_limit` (exit 1 — too many jobs already in flight; resubmitting is safe, or pass
   `--retry-busy 5m`), `insufficient_credits` (exit 1 — top up the API balance), and `api_error` with
   `maybe_submitted: true` (the submit may have gone through — check before resubmitting).
 

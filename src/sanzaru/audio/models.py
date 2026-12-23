@@ -282,6 +282,10 @@ class TTSResult(BaseModel):
         "is not metered this way and reports it for information",
     )
     requests: int = Field(default=1, description="API requests this took — more than one if the text was chunked")
+    warnings: list[str] = Field(
+        default_factory=list,
+        description="Problems to pass on, such as a reading that never matched the text. Empty when there were none",
+    )
 
 
 # ========== Exports ==========

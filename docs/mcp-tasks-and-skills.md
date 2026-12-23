@@ -44,9 +44,9 @@ Some calls stay ordinary results even with Tasks on:
 
 - **Provider-backed calls that submitted nothing.** That covers a dry run, a refusal over
   `max_cost_usd`, and any error. There is no job to wait on.
-- **Background calls that start no work**: a `simulate_podcast` dry run, or arguments the tool's
-  schema refuses. A script that passes the schema but breaks a podcast limit still becomes a task,
-  which completes at once with the error.
+- **Background calls that start no work**: a `simulate_podcast` dry run, or arguments the schema or
+  the tool itself refuses (`check_podcast_request` runs the whole script validation first). A failure
+  that only the provider can report, such as an unknown ElevenLabs voice, still ends a task.
 - **Background calls when the server lifespan is not running**, for example when the server is
   embedded somewhere that never enters it, or when the task record cannot be written (a
   read-only media directory, a full disk, a storage error). These run inline as before.
@@ -57,7 +57,7 @@ Some calls stay ordinary results even with Tasks on:
 |---|---|---|
 | `tools/call` | Runs the tool inline. It submits and returns at once. The returned job is recorded and the call answers `resultType: "task"`. | Writes the record, starts the work in the server-lifetime task group, and answers `resultType: "task"` at once. |
 | `tasks/get` while working | Reads the provider's status and reports it in `statusMessage`. | Answers from the record. A heartbeat rewrites it every 20 s; a heartbeat that errors is logged and skipped, never allowed to fail the server's task group. |
-| Finished | Downloads the output, as `wait_for(download=true)` would, under a name derived from the job id (so a repeated download overwrites), then records the result. The result is the submitted job plus `status: "completed"` and `file`. | Records the tool's `CallToolResult`. |
+| Finished | Downloads the output, as `wait_for(download=true)` would, under a name derived from the job id (so a repeated download overwrites), then records the result. The result is the submitted job plus `status: "completed"` and `file`, led by the core fields below. | Records the tool's result, led by the core fields below. |
 | The tool ran and failed | `completed`, with an `isError` result (e.g. a moderation rejection). | `completed`, with the tool's `isError` result. |
 | Status read or download fails | Transient errors (network, 5xx, 429) and account errors (401, 402, 403: a rotated key or an empty balance, which can be fixed while the provider keeps the job) keep the task `working` and retry on the next poll, for up to 30 min in a row. A permanent error (a job with no output, a 404, an expired output), or the end of that window, ends it `completed` with an `isError` result; after a retried run the result names the `wait_for` call that picks the job up later. | Not applicable. |
 | JSON-RPC-level failure | Not applicable. | `failed`, for a crash, a server shutdown mid-task, or a worker silent for 120 s. |
@@ -67,6 +67,32 @@ Some calls stay ordinary results even with Tasks on:
 `completed` versus `failed` follows SEP-2663 exactly. `failed` is reserved for JSON-RPC
 errors. A tool that ran and reported failure is `completed` with `isError: true`, the same thing
 the inline call would have returned.
+
+### What a result carries
+
+Every successful result starts with the same fields, whichever tool made it, followed by the fields
+the tool returns inline. A field that is not known is left out.
+
+| Field | Meaning |
+|---|---|
+| `file` | The saved file's name |
+| `media_type` | `video`, `image` or `audio`: what `view_media` takes |
+| `job_id` | The provider's id (`hf_…`, `resp_…`). Podcasts have none |
+| `title` | The podcast's title, or the start of the prompt |
+| `cost_usd` | The estimate at submit for video, the spend for `simulate_podcast` |
+
+Status messages and errors start with the tool and that same title, so one failure in a batch can be
+told from the others. The job id is in the status message from the first `tasks/get`. An MCP task id
+passed to a tool that wants a job id is refused with an explanation (`utils.refuse_task_id`).
+
+`create_image(filename=)` is stored in the OpenAI response's `metadata`, so `wait_for` and
+`download_image` honour it as well as tasks do, with no state in this server.
+
+`simulate_podcast` returns a summary, as a task or inline: quality findings first, with the
+transcript and rundown written beside the episode (`<episode>.transcript.md`,
+`<episode>.rundown.json`). `details: true` returns both inline, and works on a finished
+run too: `{"run_id": …, "resume": true, "qc": false}` rebuilds it from checkpoints without recording.
+The CLI is unchanged.
 
 ### Records
 
@@ -97,6 +123,8 @@ of the tool's media type. It sits next to the `simrun_<id>.json` manifests.
 - **A finished background task's last write is retried** for about 8 s. If storage stays down, the
   process that ran the task keeps the result in memory and answers `tasks/get` from it. Another
   replica, or a restart in that window, still sees the task go stale and `failed`.
+- **A video is downloaded when the client polls.** The record lasts 7 days and Higgsfield keeps an
+  output for about as long, so a task nobody checks for a week can lose its render.
 - **Records are never deleted.** The storage protocol has no delete operation, the same as
   run checkpoints. An expired record stops resolving.
 

@@ -12,6 +12,7 @@ every segment with `AudioSegment.from_mp3`.
 
 import os
 from collections.abc import Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from typing import Protocol, runtime_checkable
 
@@ -137,6 +138,23 @@ class SpeechResult:
 
     audio: bytes
     usage: SpeechUsage
+    warnings: tuple[str, ...] = ()
+    """What the caller should know about this audio (see `warn_caller`)."""
+
+
+_warnings: ContextVar[list[str] | None] = ContextVar("speech_warnings", default=None)
+
+
+def warn_caller(message: str) -> None:
+    """Attach a warning to the `SpeechResult` being made, for a take a provider returns with doubts.
+
+    A context variable because `synthesize_chunk` returns bare mp3 bytes: this reaches the
+    caller without a second return value on every backend. Outside `synthesize_speech` it
+    does nothing, so providers log what matters as well.
+    """
+    collected = _warnings.get()
+    if collected is not None:
+        collected.append(message)
 
 
 class TTSProvider(Protocol):
@@ -254,7 +272,19 @@ async def synthesize_speech(
         long segment and the submitted count is the billable one.
     """
     provider.validate(request)
+    # Child tasks copy the context but share this list, so every chunk's warnings land in it.
+    collected: list[str] = []
+    token = _warnings.set(collected)
+    try:
+        result = await _synthesize(provider, request, limiter)
+    finally:
+        _warnings.reset(token)
+    return replace(result, warnings=tuple(collected))
 
+
+async def _synthesize(
+    provider: TTSProvider, request: SpeechRequest, limiter: anyio.CapacityLimiter | None
+) -> SpeechResult:
     # Local import: pydub is an optional extra, and the single-chunk path (the
     # common case) must not require it here. A provider that does its own
     # encoding (OpenAI's Realtime PCM -> mp3) checks for it in `validate`.

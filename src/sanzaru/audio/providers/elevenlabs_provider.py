@@ -337,6 +337,14 @@ def _status_code(exc: Exception | None) -> int | None:
     return status if isinstance(status, int) else None
 
 
+def _api_message(exc: Exception) -> str:
+    """ElevenLabs' own sentence. The SDK's `str()` is a dump of response headers with it buried inside."""
+    body = getattr(exc, "body", None)
+    detail = body.get("detail") if isinstance(body, dict) else None
+    message = detail.get("message") if isinstance(detail, dict) else detail
+    return message if isinstance(message, str) and message else str(exc)
+
+
 def _is_retryable(status: int) -> bool:
     # 429 is the concurrency cap; 5xx is transient upstream failure.
     return status == 429 or 500 <= status < 600
@@ -354,7 +362,7 @@ def _as_tts_error(exc: Exception, status: int | None) -> Exception:
     if status == 401:
         return TTSAPIError("ElevenLabs rejected the API key (HTTP 401) - check ELEVENLABS_API_KEY")
     if status is not None:
-        return TTSAPIError(f"ElevenLabs request failed (HTTP {status}): {exc}")
+        return TTSAPIError(f"ElevenLabs request failed (HTTP {status}): {_api_message(exc)}")
     return TTSAPIError(f"ElevenLabs request failed: {exc}")
 
 

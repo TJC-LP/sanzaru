@@ -55,7 +55,7 @@ from ..audio.providers import (
 )
 from ..audio.verification import TRANSCRIBE_MAX_BYTES, similarity_tokens, strip_audio_tags, transcribe_bytes, words
 from ..config import logger
-from ..exceptions import AudioFileError
+from ..exceptions import AudioFileError, TTSAPIError, describe_failure, leaf_errors
 from ..infrastructure import FileSystemRepository
 from ..utils import reject_reserved_name
 
@@ -229,6 +229,8 @@ class PodcastResult(BaseModel):
     """Segments re-rendered because verification flagged them."""
     segment_verdicts: list[SegmentVerdict] = Field(default_factory=list)
     """Per-segment findings; empty unless `verify` was requested."""
+    warnings: list[str] = Field(default_factory=list)
+    """Segments whose reading never matched the script, or could not be checked."""
 
 
 VERIFY_TAIL_WORDS = 8
@@ -1173,6 +1175,21 @@ def _build_pause_list(units: list[RenderUnit], segments: list[Segment], default_
     ]
 
 
+def check_podcast_request(
+    script: PodcastScript,
+    model: str | None = None,
+    provider: TTSProviderName = "openai",
+    filename: str | None = None,
+) -> None:
+    """Raise what `generate_podcast` would raise for its arguments, without rendering anything.
+
+    The MCP server asks before turning a call into a task: a script nobody can render
+    should be refused in the call itself, not by a task that ends a moment later.
+    """
+    _, _, _, config = _validate_script(script, default_provider=provider, default_model=model)
+    _check_output_filename(filename, config.get("output_format", DEFAULT_OUTPUT_FORMAT))
+
+
 async def generate_podcast(
     script: PodcastScript,
     model: str | None = None,
@@ -1277,6 +1294,9 @@ async def generate_podcast(
     # retry re-enters `_gen_unit`, so a re-rendered unit's characters are counted
     # again — which is correct, they were spent again.
     usage_log: list[SpeechUsage] = []
+    # Keyed by segment, so a re-render's warnings replace those of the take it replaces.
+    speech_warnings: dict[int, tuple[str, ...]] = {}
+    finished_units = 0
 
     async def _gen_segment(i: int, segment: Segment) -> bytes:
         """Render one segment. Independent of the others, so #35's verify pass
@@ -1306,6 +1326,7 @@ async def generate_podcast(
         )
         rendered = await synthesize_speech(speaker_provider, request, limiter=limiters[speaker_provider.name])
         usage_log.append(rendered.usage)
+        speech_warnings[i] = rendered.warnings
         return rendered.audio
 
     async def _gen_dialogue(unit: RenderUnit) -> bytes:
@@ -1343,16 +1364,32 @@ async def generate_podcast(
             return await dialogue.synthesize_dialogue(turns, model_id, config.get("dialogue_stability"))
 
     async def _gen_unit(unit: RenderUnit) -> bytes:
+        nonlocal finished_units
         if unit.is_dialogue:
-            return await _gen_dialogue(unit)
-        index = unit.indices[0]
-        return await _gen_segment(index, segments[index])
+            audio = await _gen_dialogue(unit)
+        else:
+            index = unit.indices[0]
+            audio = await _gen_segment(index, segments[index])
+        finished_units += 1
+        return audio
 
-    async with anyio.create_task_group() as tg:
-        captures = [ResultCapture.start_soon(tg, _gen_unit, unit) for unit in units]
+    async def _render_units(targets: list[RenderUnit]) -> list[bytes]:
+        """Render in parallel, in order. A provider's refusal comes out as one readable error."""
+        try:
+            async with anyio.create_task_group() as tg:
+                captures = [ResultCapture.start_soon(tg, _gen_unit, unit) for unit in targets]
+        except ExceptionGroup as group:
+            # Only provider failures: anything else keeps its type, which the CLI classifies by.
+            if not all(isinstance(leaf, TTSAPIError) for leaf in leaf_errors(group)):
+                raise
+            raise TTSAPIError(
+                f"Podcast not rendered: {describe_failure(group).rstrip('.')}. No episode was saved. "
+                f"{finished_units} of {len(targets)} parts had finished; any speech already rendered is billed."
+            ) from group
+        # Read by index, not completion order — the limiter only delays task entry.
+        return [c.result() for c in captures]
 
-    # Read by index, not completion order — the limiter only delays task entry.
-    segment_bytes_list = [c.result() for c in captures]
+    segment_bytes_list = await _render_units(units)
 
     intro_ms = config.get("intro_silence_ms") or 0
     outro_ms = config.get("outro_silence_ms") or 0
@@ -1464,14 +1501,31 @@ async def generate_podcast(
         if failed_units:
             flagged = [f"{v.index + 1} ({v.reason})" for i in failed_units for v in verdicts_by_unit[i] if not v.ok]
             logger.warning("Verification flagged segment(s) %s - re-rendering once", ", ".join(flagged))
+
+            async def _rerender(unit_index: int) -> bytes | None:
+                # The first take is paid for and the episode can ship with it, flagged. A
+                # provider error here must not discard every other segment as well.
+                try:
+                    return await _gen_unit(units[unit_index])
+                except Exception as exc:  # noqa: BLE001 - reported on the result, see above
+                    if not all(isinstance(leaf, TTSAPIError) for leaf in leaf_errors(exc)):
+                        raise
+                    reason = describe_failure(exc)
+                    logger.warning("Re-render failed, keeping the first take: %s", reason)
+                    for i in units[unit_index].indices:
+                        note = f"verification flagged this and the re-render failed ({reason}); the first take was kept"
+                        speech_warnings[i] = (*speech_warnings.get(i, ()), note)
+                    return None
+
             async with anyio.create_task_group() as retry_tg:
-                retry_captures = [(i, ResultCapture.start_soon(retry_tg, _gen_unit, units[i])) for i in failed_units]
-            for unit_index, capture in retry_captures:
-                segment_bytes_list[unit_index] = capture.result()
+                retries = [(i, ResultCapture.start_soon(retry_tg, _rerender, i)) for i in failed_units]
+            rerendered = {i: audio for i, capture in retries if (audio := capture.result()) is not None}
+            for unit_index, audio in rerendered.items():
+                segment_bytes_list[unit_index] = audio
                 retried_count += len(units[unit_index].indices)
 
             # Re-judge only what was re-rendered; a passing unit is untouched.
-            for unit_index, verdicts in (await _verify_units(failed_units)).items():
+            for unit_index, verdicts in (await _verify_units(list(rerendered))).items():
                 verdicts_by_unit[unit_index] = [v.model_copy(update={"retried": True}) for v in verdicts]
 
     logger.info("Stitching podcast audio...")
@@ -1545,4 +1599,9 @@ async def generate_podcast(
         verified=None if not verify else all(v.ok and v.checked for v in verdicts),
         verify_retries=retried_count,
         segment_verdicts=verdicts,
+        warnings=[
+            f"segment {i + 1} ({speaker_map[segments[i]['speaker']]['name']}): {message}"
+            for i in sorted(speech_warnings)
+            for message in speech_warnings[i]
+        ],
     )

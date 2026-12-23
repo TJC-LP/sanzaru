@@ -20,6 +20,7 @@ from starlette.testclient import TestClient
 from sanzaru.mcp_tasks import store
 from sanzaru.storage.factory import set_storage_backend
 from sanzaru.storage.local import LocalStorageBackend
+from sanzaru.tools.simulate_podcast import SimulatedPodcastResult
 from sanzaru.user_context import get_user_context
 
 PROTOCOL = "2026-07-28"
@@ -227,6 +228,10 @@ class TestProviderBacked:
         structured = _payload(done["result"])
         assert structured["id"] == JOB and structured["status"] == "completed"
         assert structured["file"] == f"{JOB}.mp4"
+        assert list(structured)[:5] == ["file", "media_type", "job_id", "title", "cost_usd"]
+        assert (structured["media_type"], structured["job_id"]) == ("video", JOB)
+        assert (structured["title"], structured["cost_usd"]) == ("a cat", 1.0)
+        assert working["statusMessage"].startswith('create_video "a cat": ')
         assert structured["cost"] == _QUEUED["cost"]  # the submission's fields survive
         # A completed record answers from storage: no second status read, no second download.
         assert again == done
@@ -311,6 +316,24 @@ class TestProviderBacked:
         assert _payload(done["result"])["file"] == "resp_abc.png"
         # Named by the job, not a timestamp: a repeated download overwrites instead of piling up copies.
         download.assert_called_once_with("resp_abc", filename="resp_abc.png")
+
+    def test_a_named_image_is_saved_under_its_name(self, server, mocker):
+        mocker.patch(
+            "sanzaru.tools.image.create_image",
+            return_value={"id": "resp_abc", "status": "queued", "created_at": 1.0, "filename": "logo.png"},
+        )
+        mocker.patch("sanzaru.tools.image.get_image_status", return_value={"id": "resp_abc", "status": "completed"})
+        download = mocker.patch(
+            "sanzaru.tools.image.download_image",
+            return_value={"filename": "logo.png", "size": (1024, 512), "format": "png"},
+        )
+        with TestClient(server.build_http_app()) as client:
+            task_id = _call(client, "create_image", {"prompt": "x" * 200, "filename": "logo.png"})["result"]["taskId"]
+            done = _get(client, task_id)["result"]
+        payload = _payload(done["result"])
+        download.assert_called_once_with("resp_abc", filename="logo.png")
+        assert payload["file"] == "logo.png" and payload["size"] == [1024, 512]
+        assert payload["title"].endswith("…") and len(payload["title"]) == 80
 
     def test_a_finished_image_job_with_no_image_ends_instead_of_retrying(self, server, mocker):
         mocker.patch("sanzaru.tools.image.create_image", return_value={"id": "resp_abc", "status": "queued"})
@@ -486,7 +509,10 @@ class TestBackground:
     @pytest.mark.parametrize("dry_run", [True, False])
     @pytest.mark.parametrize("as_text", [False, True])  # some clients send a sub-model as JSON text
     def test_only_a_real_simulation_becomes_a_task(self, server, mocker, dry_run, as_text):
-        mocker.patch("sanzaru.tools.simulate_podcast.simulate_podcast", return_value={"filename": None})
+        mocker.patch(
+            "sanzaru.tools.simulate_podcast.simulate_podcast",
+            return_value=SimulatedPodcastResult(run_id="abcd1234", title="Tails", dry_run=dry_run),
+        )
         brief = {"premise": "why tails drop", "hosts": _HOSTS, "dry_run": dry_run}
         with TestClient(server.build_http_app()) as client:
             reply = _call(client, "simulate_podcast", {"brief": json.dumps(brief) if as_text else brief})["result"]
@@ -500,6 +526,51 @@ class TestBackground:
         assert reply["resultType"] == "complete" and reply["isError"] is True
         assert "validation error" in reply["content"][0]["text"]
         assert not list(media["audio"].iterdir())
+
+    @pytest.mark.parametrize(
+        ("tool", "arguments", "says"),
+        [
+            (
+                "generate_podcast",
+                {"script": {**_SCRIPT["script"], "segments": [{"speaker": "nobody", "text": "Hi."}]}},
+                "nobody",
+            ),
+            ("generate_podcast", {**_SCRIPT, "output_filename": "ep.html"}, "audio extension"),
+            ("simulate_podcast", {"brief": {}}, "nothing to record"),
+        ],
+    )
+    def test_arguments_the_tool_refuses_are_answered_inline_too(self, server, media, tool, arguments, says):
+        """The dogfooded bug: an unknown speaker became a task that failed a moment later."""
+        with TestClient(server.build_http_app()) as client:
+            reply = _call(client, tool, arguments)["result"]
+        assert reply["resultType"] == "complete" and reply["isError"] is True
+        assert says in reply["content"][0]["text"]
+        assert not list(media["audio"].iterdir())
+
+    def test_a_podcast_result_leads_with_the_core_fields_and_keeps_its_own(self, server, mocker):
+        mocker.patch(
+            "sanzaru.tools.podcast.generate_podcast",
+            return_value={"output_file": "ep.mp3", "title": "Tails", "verified": True},
+        )
+        with TestClient(server.build_http_app()) as client:
+            task_id = _call(client, "generate_podcast", _SCRIPT)["result"]["taskId"]
+            done = _until(client, task_id, lambda r: r["result"]["status"] != "working")["result"]
+        payload = _payload(done["result"])
+        assert list(payload)[:3] == ["file", "media_type", "title"]
+        assert payload["file"] == payload["output_file"] == "ep.mp3"
+        assert payload["media_type"] == "audio" and payload["verified"] is True
+
+    def test_parallel_failures_reach_the_caller_as_their_causes(self, server, mocker):
+        group = ExceptionGroup("unhandled errors in a TaskGroup", [ValueError("voice gone"), ValueError("voice gone")])
+        mocker.patch("sanzaru.tools.podcast.generate_podcast", side_effect=group)
+        script = {"script": {**_SCRIPT["script"], "title": "Batch 3"}}
+        with TestClient(server.build_http_app()) as client:
+            task_id = _call(client, "generate_podcast", script)["result"]["taskId"]
+            done = _until(client, task_id, lambda r: r["result"]["status"] != "working")["result"]
+        text = done["result"]["content"][0]["text"]
+        assert "TaskGroup" not in text and text.count("voice gone") == 1
+        assert 'generate_podcast "Batch 3"' in text
+        assert "failed after" in done["statusMessage"]
 
     def test_a_short_synchronous_tool_answers_inline(self, server, mocker):
         mocker.patch("sanzaru.tools.images_api.generate_image", return_value={"filename": "out.png"})
@@ -904,6 +975,27 @@ class TestStore:
         monkeypatch.setattr("sanzaru.mcp_tasks.store._READ_BACKOFF_SECONDS", 0)
         with pytest.raises(store.UnknownTaskError):
             anyio.run(store.load, record.task_id)
+
+
+@pytest.mark.integration
+class TestTaskIdsInTheWrongPlace:
+    @pytest.mark.parametrize(
+        ("tool", "arguments"),
+        [
+            ("get_video_status", lambda i: {"video_id": i}),
+            ("cancel_video", lambda i: {"video_id": i}),
+            ("get_image_status", lambda i: {"response_id": i}),
+            ("wait_for", lambda i: {"ids": [i]}),
+            ("extend_video", lambda i: {"prompt": "x", "source_video": i}),
+        ],
+    )
+    def test_the_refusal_says_what_the_id_is(self, server, tool, arguments):
+        task_id = store.new_task_id("video")
+        with TestClient(server.build_http_app()) as client:
+            reply = _call(client, tool, arguments(task_id))["result"]
+        text = reply["content"][0]["text"]
+        assert reply["isError"] is True and "is an MCP task id, not a job id" in text
+        assert task_id not in text  # a bearer token
 
 
 @pytest.mark.integration

@@ -629,8 +629,9 @@ Load-bearing invariants — each one closed a specific way to lose money or leak
   An edit bills its source's length rounded up, an extend only the seconds it adds, a multi-shot job
   the sum of its shots. A cap over a job nothing can price refuses (`UnpricedVideoError`), never
   proceeds uncapped.
-- **The concurrency cap answers 400, not 429.** 4 jobs in flight per account, server-side and
-  shared with the Higgsfield app — a local limiter cannot enforce it, so it surfaces as
+- **The concurrency cap answers 400, not 429.** It is per account, server-side and shared with the
+  Higgsfield app. The documented 4 no longer holds (7 submits were accepted at once, all `queued`, on
+  2026-12-23), so no number is hard-coded. A local limiter cannot enforce it, so it surfaces as
   `HiggsfieldConcurrencyError` (a rejected submit created nothing; resubmitting is safe).
   `SANZARU_HIGGSFIELD_MAX_CONCURRENCY` only bounds local fan-out (uploads, downloads, waits).
 - **Outputs live about 7 days** — `wait_for(download=true)` / `download_video` copy them into storage.
@@ -902,7 +903,7 @@ LOG_LEVEL="INFO"  # DEBUG, INFO, WARNING, ERROR (defaults to INFO)
 # the API is prepaid and billed separately from any app/CLI subscription.
 HF_KEY="key_id:key_secret"
 SANZARU_HIGGSFIELD_MAX_CONCURRENCY=4   # local fan-out bound (uploads/downloads/waits); the
-                                       # account's 4-in-flight cap is server-side
+                                       # account's in-flight cap is server-side
 SANZARU_HIGGSFIELD_MAX_UPLOAD_MB=200   # refuse larger inputs before reading them
 
 # ElevenLabs TTS provider — needs `uv pip install 'sanzaru[elevenlabs]'`

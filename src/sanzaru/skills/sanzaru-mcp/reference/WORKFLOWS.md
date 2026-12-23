@@ -1,5 +1,8 @@
 # Sanzaru Workflow Patterns
 
+The `wait_for` steps below are for clients without MCP tasks. When a call comes back as a task, skip them:
+the result arrives by itself with the file saved, and `job_id` in it is the id the next step takes.
+
 ## Workflow 1: Generate Image → Animate (Higgsfield)
 
 The most common pattern — create a reference image and bring it to life.
@@ -66,7 +69,8 @@ resp3 = create_image(
 wait_for([resp3.id], download=True)
 ```
 
-**Parallel variants:** fire several `create_image` calls, then one `wait_for([...ids], download=True)`.
+**Parallel variants:** fire several `create_image` calls, each with its own `filename`, then one
+`wait_for([...ids], download=True)`.
 
 **When to use this vs generate_image:**
 - `generate_image`: One-shot generation, no refinement needed

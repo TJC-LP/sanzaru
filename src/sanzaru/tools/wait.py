@@ -40,6 +40,7 @@ from ..higgsfield.ids import JOB_PREFIX, SORA_RETIRED
 from ..higgsfield.limits import make_limiter
 from ..polling import WaitTimeoutError, wait_for_image, wait_for_video
 from ..types import WaitJob, WaitResult
+from ..utils import refuse_task_id
 from . import image as image_tools
 from . import video as video_tools
 
@@ -68,6 +69,7 @@ def job_kind(job_id: str) -> JobKind:
         return "image"
     if job_id.startswith("video_"):
         raise ValueError(SORA_RETIRED)
+    refuse_task_id(job_id, "ids")
     raise ValueError(f"cannot infer job type from id {job_id!r}: expected an hf_* (video) or resp_* (image) id")
 
 
