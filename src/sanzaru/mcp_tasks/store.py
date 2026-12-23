@@ -36,6 +36,7 @@ from datetime import UTC, datetime
 from typing import Literal
 
 import anyio
+import httpx
 from pydantic import BaseModel, Field
 
 from ..storage.factory import get_storage
@@ -66,9 +67,10 @@ _CODE_PATHS: dict[str, PathType] = {code: path for path, code in _PATH_CODES.ite
 _ID_PREFIX = "tk"
 
 #: A record rewrite is not atomic on the storage protocol (truncate, then write),
-#: so a concurrent read can land mid-write. Read again this many times in total.
-_TORN_READ_ATTEMPTS = 4
-_TORN_READ_BACKOFF_SECONDS = 0.05
+#: so a concurrent read can land mid-write. Read again this many times in total;
+#: a storage error on the read gets the same attempts.
+_READ_ATTEMPTS = 4
+_READ_BACKOFF_SECONDS = 0.05
 _TOKEN_BYTES = 24  # 192 bits: well past enumeration, short enough to quote
 
 
@@ -77,6 +79,10 @@ class UnknownTaskError(LookupError):
 
     The three are deliberately indistinguishable to the caller.
     """
+
+
+class TaskStorageError(RuntimeError):
+    """The record could not be read just now. Says nothing about whether the task exists."""
 
 
 class TaskRecord(BaseModel):
@@ -165,24 +171,34 @@ async def load(task_id: str) -> TaskRecord:
     Owner mismatch, an expired TTL, a record from an incompatible version and a
     file that does not parse all read as unknown: none of them is something the
     caller can act on except by not asking again.
+
+    A storage failure is different: the task may be fine, and a client treats
+    "not found" as final. It is retried here, then raised as `TaskStorageError`.
     """
     path_type = path_type_of(task_id)
     storage = get_storage()
     name = record_name(task_id)
     data: dict[str, object] | None = None
-    for attempt in range(_TORN_READ_ATTEMPTS):
+    for attempt in range(_READ_ATTEMPTS):
+        last = attempt + 1 == _READ_ATTEMPTS
         try:
             raw = await storage.read(path_type, name)
-        except (FileNotFoundError, OSError, ValueError) as exc:
+        except (FileNotFoundError, ValueError) as exc:
+            # The local backend reports a missing file as ValueError (`validate_safe_path`).
             raise UnknownTaskError(task_id) from exc
+        except (OSError, httpx.HTTPError) as exc:  # e.g. EMFILE, EIO, a Databricks 5xx
+            if last:
+                raise TaskStorageError("Could not read the task's record right now; try again") from exc
+            await anyio.sleep(_READ_BACKOFF_SECONDS * (attempt + 1))
+            continue
         try:
             parsed = json.loads(raw)
         except ValueError:
             # Storage writes truncate then fill, so a read racing a heartbeat or
             # the final write can see a partial file. That is a torn read, not a
             # missing task: wait a beat and read again before giving up.
-            if attempt + 1 < _TORN_READ_ATTEMPTS:
-                await anyio.sleep(_TORN_READ_BACKOFF_SECONDS * (attempt + 1))
+            if not last:
+                await anyio.sleep(_READ_BACKOFF_SECONDS * (attempt + 1))
             continue
         data = parsed if isinstance(parsed, dict) else None
         break

@@ -539,8 +539,15 @@ Non-obvious things that are easy to break:
 **MCP Tasks (`mcp_tasks/`, opt-in `SANZARU_TASKS=1`) and Skills (`mcp_skills.py`, always on)**
 
 Full design and the behaviour tables are in [`docs/mcp-tasks-and-skills.md`](docs/mcp-tasks-and-skills.md).
-Neither extension ships in a released `mcp` (python-sdk #2806 for Tasks; `Skills` is on main
-after 2.3.0), so both are hand-built on `Extension`/`MethodBinding`. Things that are easy to break:
+No released `mcp` has Tasks (python-sdk #2806). `Skills` arrived in 2.4.0 as the provisional
+`mcp[skills]` extra, but sanzaru supports `mcp>=2.2`, so both are hand-built on
+`Extension`/`MethodBinding`. Things that are easy to break:
+
+- **Only minutes-long work is routed** (video, `create_image`, podcasts). Clients return from a
+  task call at once and may hand over the result only when asked, so a task makes a short call
+  worse. `generate_image`, `edit_image`, speech and transcription stay inline.
+- **A background call that starts no work is answered inline** (`TaskRoute.starts_work`): a dry
+  run, or arguments the schema refuses. Provider routes see the submitted job instead.
 
 - **A task only for a client that declared it, on this request.** `client_accepts_tasks` reads
   `_meta` clientCapabilities per request; SEP-2663 forbids a task to anyone else. Tasks exist
@@ -551,7 +558,8 @@ after 2.3.0), so both are hand-built on `Extension`/`MethodBinding`. Things that
 - **Background tasks run in `BackgroundRunner`'s task group, entered from the server lifespan**
   (once per run in mcp 2.x, not per request). `start()` is called from inside the request so
   the spawned task inherits its contextvars, which is what scopes storage to the caller on a
-  multi-tenant backend; a test pins it. Without the lifespan, or when the record write fails,
+  multi-tenant backend; a test pins it. Several lifespans can be open in one process, so the
+  runner keeps a list of groups. Without the lifespan, or when the record write fails,
   background routes run inline.
 - **`completed` vs `failed` is SEP-2663's split**: a tool that ran and failed is `completed`
   with `isError`; `failed` is a crash, a shutdown, or a worker whose heartbeat went stale.
@@ -565,6 +573,8 @@ after 2.3.0), so both are hand-built on `Extension`/`MethodBinding`. Things that
   192-bit bearer token, the filename is its digest (reserved in `reject_reserved_name`), every
   read checks the owner identity and answers "not found" for anyone else. Storage writes are
   not atomic, so `store.load` re-reads a record that fails to parse before calling it unknown.
+  A storage *error* is never "not found", which clients treat as final: it is retried, then
+  raised as `TaskStorageError` (-32603).
 - **Skills are package data** (`src/sanzaru/skills/`) with byte-identical copies in
   `plugin/skills/` (a test enforces it). `sanzaru-cli` is plugin-only. Keep
   `SERVER_INSTRUCTIONS` sufficient without skills: several Claude surfaces do not load them.

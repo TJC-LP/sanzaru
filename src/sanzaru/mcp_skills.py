@@ -10,10 +10,10 @@ and serves them two ways at once:
   complete manifest (uri, sha256 digest, byte size) of its files, which is what
   lets a host load a skill only when the task needs it and verify what it read.
 
-Why hand-built: the SDK's `Skills` extension landed on python-sdk main after the
-2.3.0 release, so no released `mcp` has it. This module uses the same `Extension`
-and `MethodBinding` API that SDK class is built on, so swapping it in later is
-local to this file.
+Why hand-built: the SDK gained its own `Skills` extension in mcp 2.4.0 (the
+`mcp[skills]` extra), marked provisional, and sanzaru supports mcp 2.2 and up.
+This module uses the same `Extension` and `MethodBinding` API, so swapping the
+SDK's class in once the floor moves is local to this file.
 
 The skills are static package data, so the catalog is computed once at import
 and every response is cacheable (`cacheScope: "public"`). `sanzaru-cli` is

@@ -13,6 +13,7 @@ import sys
 import threading
 import time
 
+import httpx
 import pytest
 from starlette.testclient import TestClient
 
@@ -393,7 +394,6 @@ class TestProviderBacked:
     @pytest.mark.parametrize("source", ["higgsfield_401", "higgsfield_403_credits", "openai_401"])
     def test_an_account_error_is_retried_and_ends_with_the_way_back(self, server, monkeypatch, mocker, source):
         """A rotated key or an empty balance says nothing about the billed job: fixing it must still work."""
-        import httpx
         import openai
 
         from sanzaru.higgsfield.errors import error_from_response
@@ -443,6 +443,15 @@ class TestProviderBacked:
 # ---------------------------------------------------------------------------
 
 
+_SCRIPT = {
+    "script": {
+        "speakers": [{"id": "h", "name": "Host", "voice": "marin"}],
+        "segments": [{"speaker": "h", "text": "Hello."}],
+    }
+}
+_HOSTS = [{"id": i, "name": i, "voice": v, "persona": "curious"} for i, v in (("a", "marin"), ("b", "cedar"))]
+
+
 def _gate():
     """A tool body that blocks until the test releases it, recording who it ran as."""
     release = threading.Event()
@@ -455,29 +464,66 @@ def _gate():
         seen["user"] = ctx.email if ctx else None
         while not release.is_set():
             await anyio.sleep(0.01)
-        return {"filename": "out.png", "size": (1024, 1024), "format": "png", "usage": None}
+        return {"filename": "ep.mp3"}
 
     return release, seen, body
 
 
 @pytest.mark.integration
 class TestBackground:
-    def test_generate_image_runs_after_the_request_returned(self, server, mocker):
+    def test_a_podcast_runs_after_the_request_returned(self, server, mocker):
         release, _, body = _gate()
-        mocker.patch("sanzaru.tools.images_api.generate_image", side_effect=body)
+        mocker.patch("sanzaru.tools.podcast.generate_podcast", side_effect=body)
         with TestClient(server.build_http_app()) as client:
-            created = _call(client, "generate_image", {"prompt": "an icon"})["result"]
+            created = _call(client, "generate_podcast", _SCRIPT)["result"]
             assert created["resultType"] == "task"
             assert _get(client, created["taskId"])["result"]["status"] == "working"
             release.set()
             done = _until(client, created["taskId"], lambda r: r["result"]["status"] != "working")["result"]
         assert done["status"] == "completed"
-        assert _payload(done["result"])["filename"] == "out.png"
+        assert _payload(done["result"])["filename"] == "ep.mp3"
+
+    @pytest.mark.parametrize("dry_run", [True, False])
+    @pytest.mark.parametrize("as_text", [False, True])  # some clients send a sub-model as JSON text
+    def test_only_a_real_simulation_becomes_a_task(self, server, mocker, dry_run, as_text):
+        mocker.patch("sanzaru.tools.simulate_podcast.simulate_podcast", return_value={"filename": None})
+        brief = {"premise": "why tails drop", "hosts": _HOSTS, "dry_run": dry_run}
+        with TestClient(server.build_http_app()) as client:
+            reply = _call(client, "simulate_podcast", {"brief": json.dumps(brief) if as_text else brief})["result"]
+        assert not reply.get("isError"), reply
+        assert reply["resultType"] == ("complete" if dry_run else "task")
+
+    @pytest.mark.parametrize("arguments", [{}, {"script": {"speakers": []}}, {**_SCRIPT, "provider": "nope"}])
+    def test_arguments_the_schema_refuses_are_answered_inline(self, server, media, arguments):
+        with TestClient(server.build_http_app()) as client:
+            reply = _call(client, "generate_podcast", arguments)["result"]
+        assert reply["resultType"] == "complete" and reply["isError"] is True
+        assert "validation error" in reply["content"][0]["text"]
+        assert not list(media["audio"].iterdir())
+
+    def test_a_short_synchronous_tool_answers_inline(self, server, mocker):
+        mocker.patch("sanzaru.tools.images_api.generate_image", return_value={"filename": "out.png"})
+        with TestClient(server.build_http_app()) as client:
+            reply = _call(client, "generate_image", {"prompt": "x"})["result"]
+        assert reply["resultType"] == "complete"
+        assert _payload(reply)["filename"] == "out.png"
+
+    def test_closing_one_app_leaves_tasks_on_for_another(self, server, mocker):
+        release, _, body = _gate()
+        mocker.patch("sanzaru.tools.podcast.generate_podcast", side_effect=body)
+        with TestClient(server.build_http_app()) as client:
+            with TestClient(server.build_http_app()):
+                pass
+            created = _call(client, "generate_podcast", _SCRIPT)["result"]
+            release.set()
+            assert created["resultType"] == "task"
+            done = _until(client, created["taskId"], lambda r: r["result"]["status"] != "working")["result"]
+        assert done["status"] == "completed"
 
     def test_a_tool_error_completes_the_task_with_is_error(self, server, mocker):
-        mocker.patch("sanzaru.tools.images_api.generate_image", side_effect=ValueError("prompt refused"))
+        mocker.patch("sanzaru.tools.podcast.generate_podcast", side_effect=ValueError("prompt refused"))
         with TestClient(server.build_http_app()) as client:
-            task_id = _call(client, "generate_image", {"prompt": "x"})["result"]["taskId"]
+            task_id = _call(client, "generate_podcast", _SCRIPT)["result"]["taskId"]
             done = _until(client, task_id, lambda r: r["result"]["status"] != "working")["result"]
         assert done["status"] == "completed"
         assert done["result"]["isError"] is True
@@ -485,9 +531,9 @@ class TestBackground:
 
     def test_cancel_stops_the_work(self, server, mocker):
         release, _, body = _gate()
-        mocker.patch("sanzaru.tools.images_api.generate_image", side_effect=body)
+        mocker.patch("sanzaru.tools.podcast.generate_podcast", side_effect=body)
         with TestClient(server.build_http_app()) as client:
-            task_id = _call(client, "generate_image", {"prompt": "x"})["result"]["taskId"]
+            task_id = _call(client, "generate_podcast", _SCRIPT)["result"]["taskId"]
             _post(client, "tasks/cancel", {"taskId": task_id}, name=task_id)
             done = _until(client, task_id, lambda r: r["result"]["status"] != "working")["result"]
         release.set()
@@ -495,9 +541,9 @@ class TestBackground:
 
     def test_a_record_whose_worker_stopped_beating_is_reported_failed(self, server, mocker):
         release, _, body = _gate()
-        mocker.patch("sanzaru.tools.images_api.generate_image", side_effect=body)
+        mocker.patch("sanzaru.tools.podcast.generate_podcast", side_effect=body)
         with TestClient(server.build_http_app()) as client:
-            task_id = _call(client, "generate_image", {"prompt": "x"})["result"]["taskId"]
+            task_id = _call(client, "generate_podcast", _SCRIPT)["result"]["taskId"]
             # Simulate another replica's dead worker: not ours, and silent for too long.
             mocker.patch.object(server._task_runner, "owns", return_value=False)
             mocker.patch(
@@ -512,9 +558,9 @@ class TestBackground:
     def test_runs_as_the_caller_and_no_one_else_can_read_it(self, server, monkeypatch, mocker):
         monkeypatch.setenv("SANZARU_IDENTITY_HEADER", "x-forwarded-email")
         release, seen, body = _gate()
-        mocker.patch("sanzaru.tools.images_api.generate_image", side_effect=body)
+        mocker.patch("sanzaru.tools.podcast.generate_podcast", side_effect=body)
         with TestClient(server.build_http_app()) as client:
-            task_id = _call(client, "generate_image", {"prompt": "x"}, email="alice@example.com")["result"]["taskId"]
+            task_id = _call(client, "generate_podcast", _SCRIPT, email="alice@example.com")["result"]["taskId"]
             mallory = _get(client, task_id, email="mallory@example.com")
             anonymous = _get(client, task_id)
             release.set()
@@ -541,6 +587,15 @@ class TestIdsAndRecords:
         with TestClient(server.build_http_app()) as client:
             reply = _get(client, task_id)
         assert reply["error"]["code"] == -32602
+
+    def test_a_storage_error_is_not_reported_as_an_unknown_task(self, server, monkeypatch, mocker):
+        monkeypatch.setattr("sanzaru.mcp_tasks.store._READ_BACKOFF_SECONDS", 0)
+        mocker.patch("sanzaru.tools.video.create_video", return_value=_QUEUED)
+        with TestClient(server.build_http_app(), raise_server_exceptions=False) as client:
+            task_id = _call(client, "create_video", {"prompt": "x"})["result"]["taskId"]
+            mocker.patch.object(LocalStorageBackend, "read", side_effect=OSError(24, "Too many open files"))
+            reply = _get(client, task_id)
+        assert reply["error"]["code"] == -32603  # -32602 would tell the client the task is gone
 
     def test_the_record_file_is_named_by_digest_not_by_id(self, server, media, mocker):
         mocker.patch("sanzaru.tools.video.create_video", return_value=_QUEUED)
@@ -612,16 +667,16 @@ class TestNeverLoseASubmittedJob:
 
     def test_a_background_call_whose_record_cannot_be_written_runs_inline(self, server, mocker):
         mocker.patch(
-            "sanzaru.tools.images_api.generate_image",
-            return_value={"filename": "out.png", "size": (1024, 1024), "format": "png", "usage": None},
+            "sanzaru.tools.podcast.generate_podcast",
+            return_value={"filename": "ep.mp3"},
         )
         mocker.patch("sanzaru.mcp_tasks.extension.store.save", side_effect=PermissionError("read-only volume"))
         with TestClient(server.build_http_app()) as client:
-            reply = _call(client, "generate_image", {"prompt": "x"})
+            reply = _call(client, "generate_podcast", _SCRIPT)
         # Same answer as with tasks off, rather than a JSON-RPC error for a call that would have worked.
         assert "error" not in reply, reply
         assert reply["result"]["resultType"] == "complete"
-        assert _payload(reply["result"])["filename"] == "out.png"
+        assert _payload(reply["result"])["filename"] == "ep.mp3"
 
     def test_a_video_task_survives_a_server_restart(self, monkeypatch, tmp_path, media, mocker):
         mocker.patch("sanzaru.tools.video.create_video", return_value=_QUEUED)
@@ -649,9 +704,9 @@ class TestBackgroundLifecycle:
     def test_a_cancel_for_another_process_is_picked_up_by_the_owners_heartbeat(self, server, monkeypatch, mocker):
         monkeypatch.setattr("sanzaru.mcp_tasks.extension.HEARTBEAT_SECONDS", 0.05)
         release, _, body = _gate()
-        mocker.patch("sanzaru.tools.images_api.generate_image", side_effect=body)
+        mocker.patch("sanzaru.tools.podcast.generate_podcast", side_effect=body)
         with TestClient(server.build_http_app()) as client:
-            task_id = _call(client, "generate_image", {"prompt": "x"})["result"]["taskId"]
+            task_id = _call(client, "generate_podcast", _SCRIPT)["result"]["taskId"]
             # As if tasks/cancel landed on a replica that does not run this task.
             mocker.patch.object(server._task_runner, "cancel", return_value=False)
             _post(client, "tasks/cancel", {"taskId": task_id}, name=task_id)
@@ -664,10 +719,10 @@ class TestBackgroundLifecycle:
         # Not an OSError/ValueError: e.g. Databricks' KeyError for a token reply with no access_token.
         mocker.patch("sanzaru.mcp_tasks.store.cancel_requested", side_effect=KeyError("access_token"))
         release, _, body = _gate()
-        mocker.patch("sanzaru.tools.images_api.generate_image", side_effect=body)
+        mocker.patch("sanzaru.tools.podcast.generate_podcast", side_effect=body)
         with TestClient(server.build_http_app()) as client:
-            first = _call(client, "generate_image", {"prompt": "a"})["result"]["taskId"]
-            second = _call(client, "generate_image", {"prompt": "b"})["result"]["taskId"]
+            first = _call(client, "generate_podcast", _SCRIPT)["result"]["taskId"]
+            second = _call(client, "generate_podcast", _SCRIPT)["result"]["taskId"]
             time.sleep(0.2)  # several failing beats
             release.set()
             done = [_until(client, t, lambda r: r["result"]["status"] != "working")["result"] for t in (first, second)]
@@ -691,9 +746,9 @@ class TestBackgroundLifecycle:
 
         mocker.patch("sanzaru.mcp_tasks.store.cancel_requested", side_effect=another_replica_ends_it)
         release, _, body = _gate()
-        mocker.patch("sanzaru.tools.images_api.generate_image", side_effect=body)
+        mocker.patch("sanzaru.tools.podcast.generate_podcast", side_effect=body)
         with TestClient(server.build_http_app()) as client:
-            task_id = _call(client, "generate_image", {"prompt": "x"})["result"]["taskId"]
+            task_id = _call(client, "generate_podcast", _SCRIPT)["result"]["taskId"]
             deadline = time.monotonic() + 5
             while server._task_runner.owns(task_id) and time.monotonic() < deadline:
                 time.sleep(0.01)
@@ -710,9 +765,9 @@ class TestBackgroundLifecycle:
         import anyio
 
         release, _, body = _gate()
-        mocker.patch("sanzaru.tools.images_api.generate_image", side_effect=body)
+        mocker.patch("sanzaru.tools.podcast.generate_podcast", side_effect=body)
         with TestClient(server.build_http_app()) as client:
-            task_id = _call(client, "generate_image", {"prompt": "x"})["result"]["taskId"]
+            task_id = _call(client, "generate_podcast", _SCRIPT)["result"]["taskId"]
         # The lifespan exited with the work still running.
         record = anyio.run(store.load, task_id)
         release.set()
@@ -743,6 +798,22 @@ class TestStore:
         loaded = anyio.run(store.load, record.task_id)
         assert loaded.task_id == record.task_id
 
+    @pytest.mark.parametrize("error", [OSError(24, "Too many open files"), httpx.ConnectError("reset")])
+    def test_a_storage_error_is_retried_and_never_reads_as_unknown(self, media, monkeypatch, mocker, error):
+        import anyio
+
+        monkeypatch.setattr("sanzaru.mcp_tasks.store._READ_BACKOFF_SECONDS", 0)
+        record = store.TaskRecord(
+            task_id=store.new_task_id("audio"), kind="background", tool="t", path_type="audio", owner=None
+        )
+        anyio.run(store.save, record)
+        raw = (media["audio"] / store.record_name(record.task_id)).read_bytes()
+        read = mocker.patch.object(LocalStorageBackend, "read", side_effect=[error, raw])
+        assert anyio.run(store.load, record.task_id).task_id == record.task_id
+        read.side_effect = error
+        with pytest.raises(store.TaskStorageError):
+            anyio.run(store.load, record.task_id)
+
     def test_a_record_that_never_parses_is_unknown(self, media, monkeypatch):
         import anyio
 
@@ -751,7 +822,7 @@ class TestStore:
         )
         anyio.run(store.save, record)
         (media["audio"] / store.record_name(record.task_id)).write_bytes(b"{not json")
-        monkeypatch.setattr("sanzaru.mcp_tasks.store._TORN_READ_BACKOFF_SECONDS", 0)
+        monkeypatch.setattr("sanzaru.mcp_tasks.store._READ_BACKOFF_SECONDS", 0)
         with pytest.raises(store.UnknownTaskError):
             anyio.run(store.load, record.task_id)
 
@@ -766,7 +837,7 @@ class TestRoutes:
 
     def test_every_route_names_a_registered_tool(self, server):
         assert set(server.TASK_ROUTES) <= self._registered(server)
-        assert "create_video" in server.TASK_ROUTES and "generate_image" in server.TASK_ROUTES
+        assert "create_video" in server.TASK_ROUTES and "generate_podcast" in server.TASK_ROUTES
 
     def test_a_tool_the_server_does_not_serve_gets_no_task(self, monkeypatch, tmp_path, media):
         mod = _load_server(monkeypatch, tmp_path, tasks="1", hf_key=False)  # no key: no video tools

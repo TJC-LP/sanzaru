@@ -56,9 +56,9 @@ those before any request, and shuts down 2027-02-10. `input_fidelity` has no eff
 When the server runs with `SANZARU_TASKS=1` and your client supports MCP tasks (Claude and
 Claude Code do), slow calls come back as a **task** instead of a result. The client holds the
 task, keeps you working, and hands you the finished result when it is done. That covers the
-provider jobs (`create_video`, `edit_video`, `extend_video`, `create_image`) and the long
-synchronous tools (`generate_podcast`, `simulate_podcast`, `generate_image`, `edit_image`,
-`create_audio`, `transcribe_audio`, `transcribe_with_enhancement`, `chat_with_audio`).
+provider jobs (`create_video`, `edit_video`, `extend_video`, `create_image`) and the podcast
+tools (`generate_podcast`, `simulate_podcast`). Every other tool, `generate_image` and speech
+included, returns its result in the call as usual.
 
 - **Do nothing to wait.** No `wait_for`, no `get_*_status`. Do other work, or tell the user it
   is running. A video task's final result includes `file`, the downloaded filename, so the
@@ -66,7 +66,7 @@ synchronous tools (`generate_podcast`, `simulate_podcast`, `generate_image`, `ed
 - **Do not re-submit** a call because it became a task. That buys a second render.
 - **Cancelling** goes through the client (in Claude Code, `/tasks`). A queued video is refunded;
   one already rendering usually finishes anyway.
-- A dry run, a refused submit (over `max_cost_usd`), or any client without tasks gets the
+- A dry run, invalid arguments, a refused submit (over `max_cost_usd`), or any client without tasks gets the
   ordinary result, and everything below applies unchanged.
 
 ## Waiting on jobs — one call, not a loop

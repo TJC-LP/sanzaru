@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 """The `io.modelcontextprotocol/tasks` extension (SEP-2663), on the SDK's generic Extension API.
 
-mcp 2.3 ships no Tasks implementation (python-sdk #2806), but its `Extension`
+No released mcp SDK implements Tasks (python-sdk #2806), but its `Extension`
 interface carries everything SEP-2663 needs: `intercept_tool_call` may answer a
 `tools/call` with a `CreateTaskResult` instead of running the tool inline, and
 `MethodBinding`s serve `tasks/get`, `tasks/update` and `tasks/cancel`. The runner
@@ -22,11 +22,16 @@ When a call becomes a task, decided per request and never on a legacy wire:
   survive a restart and are answered by any replica. A dry run or a refused job
   submitted nothing and stays a plain result.
 
-  *Background* (podcasts, `generate_image`, `edit_image`, TTS, transcription).
-  These have no provider-side job, so `BackgroundRunner` runs the tool in a task
+  *Background* (`generate_podcast`, `simulate_podcast`). These run for minutes and
+  have no provider-side job, so `BackgroundRunner` runs the tool in a task
   group that lives as long as the server, not the request. Heartbeats keep the
   record current; a record whose worker stopped beating is reported failed
-  instead of `working` forever.
+  instead of `working` forever. A call that starts no such work (a dry run,
+  arguments the schema refuses) is answered inline (`TaskRoute.starts_work`).
+
+  The short synchronous tools (images, TTS, transcription) have no route on
+  purpose: a client returns from a task call at once and may only hand over the
+  result when asked, which is worse than a few seconds' wait.
 
 Results follow SEP-2663's split: a tool that *ran and failed* (`isError`, a
 moderation rejection, a failed render) is `completed` with an error result;
@@ -44,6 +49,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 import anyio
+import pydantic_core
 from anyio.abc import TaskGroup
 from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
 from mcp.server.extension import Extension, MethodBinding
@@ -57,7 +63,7 @@ from ..config import logger
 from ..higgsfield.errors import HiggsfieldAPIError
 from ..storage.protocol import PathType
 from . import store
-from .store import TaskRecord, UnknownTaskError, iso
+from .store import TaskRecord, TaskStorageError, UnknownTaskError, iso
 
 TASKS_EXTENSION = "io.modelcontextprotocol/tasks"
 _CLIENT_CAPABILITIES_META = "io.modelcontextprotocol/clientCapabilities"
@@ -91,6 +97,10 @@ class TaskRoute:
     kind: RouteKind
     path_type: PathType
     poll_interval_ms: int
+    #: Background routes only: whether a call with these arguments starts the slow work.
+    #: False answers inline, so a free dry run or a schema error is not something to wait
+    #: on. Provider routes need no such check: they see the submitted job itself.
+    starts_work: Callable[[Mapping[str, object]], bool] | None = None
 
 
 class TaskIdParams(RequestParams):
@@ -168,7 +178,7 @@ def _json_result(payload: dict[str, object]) -> dict[str, object]:
     no output schema and sends no `structuredContent`; matching that keeps a task's
     result indistinguishable from the same call answered inline.
     """
-    text = json.dumps(payload, indent=2, default=str)
+    text = pydantic_core.to_json(payload, fallback=str).decode()  # the SDK's own encoding since mcp 2.4
     return _wire_result(CallToolResult(content=[TextContent(type="text", text=text)]))
 
 
@@ -323,29 +333,33 @@ def _elapsed(start: float) -> str:
 class BackgroundRunner:
     """Runs background tasks in a task group that outlives the request that started them.
 
-    `running()` is entered once, from the server lifespan. Outside it `available`
-    is False and the extension runs such calls inline instead. That keeps the
-    server correct when it is embedded somewhere that never enters the lifespan.
+    `running()` is entered from the server lifespan. Outside it `available` is False
+    and the extension runs such calls inline instead. That keeps the server correct
+    when it is embedded somewhere that never enters the lifespan.
+
+    One process can hold several lifespans at once (two `build_http_app()` apps), so
+    the open groups are a list and closing one leaves the others usable. Work starts
+    in the oldest: with nested lifespans that is the one that closes last.
     """
 
     def __init__(self) -> None:
-        self._tg: TaskGroup | None = None
+        self._groups: list[TaskGroup] = []
         self._active: dict[str, anyio.CancelScope] = {}
         self._cancelled: set[str] = set()
 
     @asynccontextmanager
     async def running(self):  # noqa: ANN201 - an async context manager
         async with anyio.create_task_group() as tg:
-            self._tg = tg
+            self._groups.append(tg)
             try:
                 yield self
             finally:
-                self._tg = None
+                self._groups.remove(tg)
                 tg.cancel_scope.cancel()
 
     @property
     def available(self) -> bool:
-        return self._tg is not None
+        return bool(self._groups)
 
     def owns(self, task_id: str) -> bool:
         return task_id in self._active
@@ -357,9 +371,9 @@ class BackgroundRunner:
         storage to their directory on a multi-tenant backend, for the tool *and*
         for every record write the task makes.
         """
-        if self._tg is None:
+        if not self._groups:
             raise RuntimeError("background runner is not running")
-        self._tg.start_soon(self._run, record, call)
+        self._groups[0].start_soon(self._run, record, call)
 
     def cancel(self, task_id: str) -> bool:
         scope = self._active.get(task_id)
@@ -515,6 +529,8 @@ class Tasks(Extension):
         if route.kind == "background":
             if not self._runner.available:
                 return await call_next(ctx)
+            if route.starts_work is not None and not route.starts_work(params.arguments or {}):
+                return await call_next(ctx)
             return await self._start_background(params.name, route, ctx, call_next)
         return await self._track_provider_job(params.name, route, await call_next(ctx))
 
@@ -581,6 +597,10 @@ class Tasks(Extension):
             return await store.load(task_id)
         except UnknownTaskError:
             raise _unknown_task() from None
+        except TaskStorageError as exc:
+            # Not -32602: that tells the client the task is gone, and it is not.
+            logger.warning("tasks: could not read a task record", exc_info=True)
+            raise MCPError(code=INTERNAL_ERROR, message=str(exc)) from None
 
     async def _get(self, ctx: ServerRequestContext[object, object], params: TaskIdParams) -> HandlerResult:
         record = await self._load(params.task_id)
@@ -634,10 +654,7 @@ class Tasks(Extension):
         # and two concurrent polls must not both stream the same output.
         lock = self._locks.setdefault(record.task_id, anyio.Lock())
         async with lock:
-            try:
-                record = await store.load(record.task_id)
-            except UnknownTaskError:
-                raise _unknown_task() from None
+            record = await self._load(record.task_id)
             job_id = record.job_id
             if record.terminal or job_id is None:
                 return record

@@ -10,10 +10,10 @@ Two MCP extensions that Claude supports as of 2026-11-24, and how sanzaru serves
 | Clients without it | Unchanged: the ordinary result, inline | Unchanged: a few extra resources in `resources/list` |
 | Code | `src/sanzaru/mcp_tasks/` | `src/sanzaru/mcp_skills.py`, `src/sanzaru/skills/` |
 
-Neither extension is in a released `mcp` SDK. 2.3.0 has no Tasks implementation (python-sdk #2806),
-and the SDK's `Skills` class landed on main after 2.3.0. Both are built on the SDK's generic
-`Extension` / `MethodBinding` API, the same API the SDK's own versions use, so swapping them in
-later is local to those files.
+No released `mcp` SDK implements Tasks (python-sdk #2806). `Skills` arrived in 2.4.0 as the
+`mcp[skills]` extra, marked provisional; sanzaru supports `mcp>=2.2`, so it keeps its own. Both are
+built on the SDK's generic `Extension` / `MethodBinding` API, the same API the SDK's own `Skills`
+uses, so swapping them in later is local to those files.
 
 ## Tasks
 
@@ -33,12 +33,20 @@ A call becomes a task only when **both** of these hold:
 | Provider-backed | `create_image` | OpenAI (Responses, `background=True`) | 3 s |
 | Background | `generate_podcast` | this server | 5 s |
 | Background | `simulate_podcast` | this server | 10 s |
-| Background | `generate_image`, `edit_image`, `create_audio`, `transcribe_audio`, `transcribe_with_enhancement`, `chat_with_audio` | this server | 3 s |
+
+Only work that takes minutes is routed. Claude Code returns from a task call as soon as the server
+accepts it, and in a terminal the user may have to ask for the result, so a task makes a short call
+worse. `generate_image`, `edit_image`, `create_audio`, transcription and `chat_with_audio` therefore
+always answer inline. Claude Code moves any ordinary call that runs past two minutes to the
+background by itself.
 
 Some calls stay ordinary results even with Tasks on:
 
 - **Provider-backed calls that submitted nothing.** That covers a dry run, a refusal over
   `max_cost_usd`, and any error. There is no job to wait on.
+- **Background calls that start no work**: a `simulate_podcast` dry run, or arguments the tool's
+  schema refuses. A script that passes the schema but breaks a podcast limit still becomes a task,
+  which completes at once with the error.
 - **Background calls when the server lifespan is not running**, for example when the server is
   embedded somewhere that never enters it, or when the task record cannot be written (a
   read-only media directory, a full disk, a storage error). These run inline as before.
@@ -80,6 +88,9 @@ of the tool's media type. It sits next to the `simrun_<id>.json` manifests.
 - **Storage writes are not atomic** (truncate, then write), so a read that races a heartbeat
   can see a partial file. `store.load` re-reads a record that does not parse, up to 4 times,
   before calling it unknown.
+- **A storage error is not "not found".** Clients treat "not found" as final, so a read that fails
+  (too many open files, a Databricks 5xx) is retried the same way and then answers `-32603`, and the
+  next poll can succeed.
 - **Records are never deleted.** The storage protocol has no delete operation, the same as
   run checkpoints. An expired record stops resolving.
 
@@ -153,8 +164,8 @@ connectors, so `SERVER_INSTRUCTIONS` stays enough on its own.
 | Tool | API | Blocking inline? | As a task |
 |------|-----|-------------------|-----------|
 | `create_image` | Responses API (`background=True`) | No: returns a `response_id` at once | Provider-backed |
-| `generate_image` | Images API | Yes: the call returns the finished image | Background |
-| `edit_image` | Images API | Yes | Background |
+| `generate_image` | Images API | Yes: the call returns the finished image | Never a task |
+| `edit_image` | Images API | Yes | Never a task |
 
-The Images API has no job mode, so without Tasks the non-blocking path is `create_image` →
+The Images API has no job mode, so the non-blocking path is `create_image` →
 `wait_for`.

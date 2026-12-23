@@ -32,8 +32,8 @@ Check output with `inspect_image` / `inspect_video_frame`; present it with `view
 #: Appended to SERVER_INSTRUCTIONS when SANZARU_TASKS is on.
 TASKS_INSTRUCTIONS = """
 
-Tasks: on a client with MCP tasks, slow calls (video, create_image, podcasts, image
-generation, TTS, transcription) may return a task. The client delivers the result (a video
+Tasks: on a client with MCP tasks, slow calls (video, create_image, podcasts) may
+return a task. The client delivers the result (a video
 task's includes the saved `file`): skip wait_for and get_*_status, and never re-submit."""
 
 
