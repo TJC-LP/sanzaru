@@ -72,6 +72,9 @@ _ID_PREFIX = "tk"
 #: a storage error on the read gets the same attempts.
 _READ_ATTEMPTS = 4
 _READ_BACKOFF_SECONDS = 0.05
+#: When this process first found each record damaged. The spare that stands in for one was
+#: written at creation, so its own timestamp would make a live background task look stale.
+_damaged_since: dict[str, float] = {}
 _TOKEN_BYTES = 24  # 192 bits: well past enumeration, short enough to quote
 
 
@@ -194,9 +197,15 @@ async def _read_record(task_id: str, path_type: PathType, name: str) -> dict[str
         last = attempt + 1 == _READ_ATTEMPTS
         try:
             raw = await storage.read(path_type, name)
-        except (FileNotFoundError, ValueError) as exc:
-            # The local backend reports a missing file as ValueError (`validate_safe_path`).
+        except FileNotFoundError as exc:
             raise UnknownTaskError(task_id) from exc
+        except ValueError as exc:
+            # The local backend's way to say "missing" (`validate_safe_path`), but also what
+            # a passing stat() failure looks like there: `Path.exists()` hides the OSError.
+            if last:
+                raise UnknownTaskError(task_id) from exc
+            await anyio.sleep(_READ_BACKOFF_SECONDS * (attempt + 1))
+            continue
         except (OSError, httpx.HTTPError) as exc:  # e.g. EMFILE, EIO, a Databricks 5xx
             if last:
                 raise TaskStorageError("Could not read the task's record right now; try again") from exc
@@ -228,13 +237,18 @@ async def load(task_id: str) -> TaskRecord:
     A record that stays unparseable was cut off mid-write. The spare from `create`
     stands in for it: still `working`, with the provider job id, so the next poll
     re-reads the provider (or the staleness check settles a dead background task)
-    and that write repairs the record.
+    and that write repairs the record. Its heartbeat clock starts when the damage was
+    first seen here, which gives a live owner time to rewrite the record.
     """
     path_type = path_type_of(task_id)
     data = await _read_record(task_id, path_type, record_name(task_id))
     if data is None:
         logger.warning("tasks: a task record is damaged; reading its spare copy")
         data = await _read_record(task_id, path_type, first_copy_name(task_id))
+        if data is not None:
+            data["updated_at"] = _damaged_since.setdefault(task_id, time.time())
+    else:
+        _damaged_since.pop(task_id, None)
     if data is None or data.get("version") != RECORD_VERSION:
         raise UnknownTaskError(task_id)
     try:

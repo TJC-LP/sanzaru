@@ -810,6 +810,24 @@ class TestBackgroundLifecycle:
         assert done["status"] == "completed"
         assert _payload(done["result"])["filename"] == "ep.mp3"
 
+    def test_a_damaged_record_does_not_stop_a_live_podcast(self, server, media, monkeypatch, mocker):
+        monkeypatch.setattr("sanzaru.mcp_tasks.store._READ_BACKOFF_SECONDS", 0)
+        release, _, body = _gate()
+        mocker.patch("sanzaru.tools.podcast.generate_podcast", side_effect=body)
+        now = time.time()
+        with TestClient(server.build_http_app()) as client:
+            task_id = _call(client, "generate_podcast", _SCRIPT)["result"]["taskId"]
+            (media["audio"] / store.record_name(task_id)).write_bytes(b"")  # one heartbeat write cut off
+            # Asked through a replica that does not run the task, ten minutes into the work.
+            mocker.patch.object(server._task_runner, "owns", return_value=False)
+            clock = mocker.patch("sanzaru.mcp_tasks.store.time.time", return_value=now + 600)
+            first = _get(client, task_id)["result"]
+            clock.return_value = now + 600 + 121  # nobody repaired it: the worker really is gone
+            later = _get(client, task_id)["result"]
+            release.set()
+        assert first["status"] == "working"
+        assert later["status"] == "failed"
+
     def test_shutdown_mid_task_records_it_failed(self, server, mocker):
         import anyio
 
@@ -862,6 +880,18 @@ class TestStore:
         read.side_effect = error
         with pytest.raises(store.TaskStorageError):
             anyio.run(store.load, record.task_id)
+
+    def test_a_passing_missing_file_answer_is_retried(self, media, monkeypatch, mocker):
+        import anyio
+
+        monkeypatch.setattr("sanzaru.mcp_tasks.store._READ_BACKOFF_SECONDS", 0)
+        record = store.TaskRecord(
+            task_id=store.new_task_id("audio"), kind="background", tool="t", path_type="audio", owner=None
+        )
+        anyio.run(store.save, record)
+        raw = (media["audio"] / store.record_name(record.task_id)).read_bytes()
+        mocker.patch.object(LocalStorageBackend, "read", side_effect=[ValueError("File not found: x"), raw])
+        assert anyio.run(store.load, record.task_id).task_id == record.task_id
 
     def test_a_record_that_never_parses_is_unknown(self, media, monkeypatch):
         import anyio
