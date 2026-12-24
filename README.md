@@ -12,6 +12,8 @@
 
 A **stateless**, lightweight **MCP** server **and agent CLI** that wraps **Higgsfield video generation** (Seedance 2.5, Kling 3.0) and **OpenAI's image, transcription, audio and TTS APIs**, plus ElevenLabs for podcasts.
 
+> **0.19.1:** Simulated podcasts recommend `gpt-live-1.2` for Live hosts, at the same $0.05 per host-minute. `gpt-live-1.1` and `gpt-live-1` still work, and the default stays `gpt-realtime-2.1`.
+>
 > **0.19.0:** MCP Tasks polish from real use. Every task result starts with the same fields (`file`, `media_type`, `job_id`, `title`, `cost_usd`), failures name the prompt or title they belong to, and a podcast script that cannot be rendered is refused at once. `create_image` takes a `filename`. Speech and podcast results carry `warnings` when no clean reading was found. **Changed:** over MCP, `simulate_podcast` saves its transcript and rundown to files and returns a summary; pass `details: true` for the old inline result.
 >
 > **0.18.1:** OpenAI speech is now checked by listening to it: the model sometimes spoke an introduction of its own that its transcript hid, and such takes are re-rendered. Each OpenAI speech chunk therefore also makes one `gpt-transcribe` call. Video prices are read from Higgsfield's current per-second rates, so `max_cost_usd` works on Kling again and Seedance is no longer over-estimated; `SANZARU_HIGGSFIELD_PRICE_*` is gone.
