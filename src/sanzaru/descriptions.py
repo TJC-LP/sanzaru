@@ -1157,7 +1157,7 @@ later acts own, filled in automatically), and `handoff` (where to leave off).
   "acts": number,                  // Act count when planning from a premise (default 4)
   "target_minutes": number,        // Episode length (default 12)
 
-  "model": string,                 // Realtime model (default "gpt-realtime-2.1"). "gpt-live-1.1" is
+  "model": string,                 // Realtime model (default "gpt-realtime-2.1"). "gpt-live-1.2" is
                                    // EXPERIMENTAL: full-duplex Live API billed $0.05 per
                                    // session-minute PER HOST (no tokens); floor control is
                                    // advisory and turn ends are inferred from silence.

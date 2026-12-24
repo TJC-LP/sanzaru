@@ -433,6 +433,11 @@ class TestLivePricing:
         dated snapshot needs its own variable (unchanged from before #113)."""
         assert prices_for("gpt-live-1.1-2026-12-01") is PRICES["gpt-live-1.1"]
 
+    def test_gpt_live_1_2_bills_the_audio_rate(self):
+        """1.2's $0.07 rate is for sessions sharing video, which sanzaru never sends."""
+        assert prices_for("gpt-live-1.2") == ModelPrices(0, 0, 0, 0, 0, 0, per_minute=0.05)
+        assert prices_for("gpt-live-1.2-2026-12-18") is PRICES["gpt-live-1.2"]
+
     def test_gpt_live_1_keeps_its_row_for_resumes(self):
         """A resumed run replays its manifest's model, which may be gpt-live-1 after it shuts down."""
         assert "gpt-live-1" in PRICES
